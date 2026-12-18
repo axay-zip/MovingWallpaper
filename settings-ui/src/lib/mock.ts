@@ -27,6 +27,18 @@ export function mockState(): State {
         { id: 2, kind: 'gif', path: 'C:\\Videos\\stars.gif', fit: 'contain', speed: 1, volume: 0 },
       ],
       assigned: { 'display-1': 1 },
+      wallpaper_on: true,
+      taskbar: {
+        on: false,
+        explorer_part: false,
+        untested_ok: false,
+        desktop: { look: 'clear', color: 0, line: true },
+        visible_window: null,
+        maximised_window: null,
+        start_open: null,
+        search_open: null,
+        task_view_open: null,
+      },
     },
     displays: [
       {

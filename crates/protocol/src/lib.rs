@@ -7,6 +7,7 @@
 
 use engine::pause::Reason;
 use engine::settings::{Quality, Spread, Theme};
+use engine::taskbar::TaskbarSettings;
 use engine::{Display, Estimate, Limits, Media, Settings, Verdict, Wallpaper};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
@@ -148,6 +149,11 @@ pub struct SettingsPatch {
         deserialize_with = "present_or_null"
     )]
     pub sound_display: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallpaper_on: Option<bool>,
+    /// The whole taskbar section; the window always sends all of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taskbar: Option<TaskbarSettings>,
 }
 
 fn present_or_null<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
@@ -833,6 +839,26 @@ mod tests {
         assert_eq!(clear.sound_display, Some(None));
         let none: SettingsPatch = serde_json::from_str("{}").unwrap();
         assert_eq!(none.sound_display, None);
+    }
+
+    #[test]
+    fn taskbar_patch_round_trip() {
+        let t = TaskbarSettings {
+            on: true,
+            start_open: Some(engine::taskbar::Appearance::NORMAL),
+            ..TaskbarSettings::default()
+        };
+        let patch = SettingsPatch {
+            wallpaper_on: Some(false),
+            taskbar: Some(t),
+            ..SettingsPatch::default()
+        };
+        let text = serde_json::to_string(&patch).unwrap();
+        assert!(text.contains(r#""wallpaper_on":false"#), "{text}");
+        assert!(text.contains(r#""start_open":{"look":"normal""#), "{text}");
+        assert!(text.contains(r#""visible_window":null"#), "{text}");
+        let back: SettingsPatch = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, patch);
     }
 
     #[test]

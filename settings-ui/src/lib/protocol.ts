@@ -48,6 +48,29 @@ export interface Settings {
   library: Wallpaper[]
   /** Display id to wallpaper id. */
   assigned: Record<string, number>
+  wallpaper_on: boolean
+  taskbar: TaskbarSettings
+}
+
+export type Look = 'normal' | 'clear' | 'opaque' | 'acrylic' | 'blur'
+
+export interface Appearance {
+  look: Look
+  /** 0xAARRGGBB */
+  color: number
+  line: boolean
+}
+
+export interface TaskbarSettings {
+  on: boolean
+  explorer_part: boolean
+  untested_ok: boolean
+  desktop: Appearance
+  visible_window: Appearance | null
+  maximised_window: Appearance | null
+  start_open: Appearance | null
+  search_open: Appearance | null
+  task_view_open: Appearance | null
 }
 
 export interface Display {
@@ -131,6 +154,8 @@ export type SettingsPatch = Partial<{
   pause_on_battery: boolean
   always_pause_for: string[]
   sound_display: string | null
+  wallpaper_on: boolean
+  taskbar: TaskbarSettings
 }>
 
 export type Request =

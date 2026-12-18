@@ -103,8 +103,24 @@
       "sound_display": "d1",
       "spread": "separate",
       "start_with_computer": true,
+      "taskbar": {
+        "desktop": {
+          "color": 0,
+          "line": true,
+          "look": "clear"
+        },
+        "explorer_part": false,
+        "maximised_window": null,
+        "on": false,
+        "search_open": null,
+        "start_open": null,
+        "task_view_open": null,
+        "untested_ok": false,
+        "visible_window": null
+      },
       "theme": "system",
       "version": 1,
+      "wallpaper_on": true,
       "welcome_done": false
     },
     "still_note": "Your background is a slideshow.",

@@ -1,6 +1,7 @@
 //! Settings file: defaults, loading with recovery, atomic saving.
 
 use crate::library::Wallpaper;
+use crate::taskbar::TaskbarSettings;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -55,6 +56,9 @@ pub struct Settings {
     pub library: Vec<Wallpaper>,
     /// Display id to wallpaper id.
     pub assigned: BTreeMap<String, u64>,
+    /// The moving wallpaper itself; off leaves only the taskbar look.
+    pub wallpaper_on: bool,
+    pub taskbar: TaskbarSettings,
 }
 
 impl Default for Settings {
@@ -74,6 +78,8 @@ impl Default for Settings {
             sound_display: None,
             library: Vec::new(),
             assigned: BTreeMap::new(),
+            wallpaper_on: true,
+            taskbar: TaskbarSettings::default(),
         }
     }
 }
@@ -228,6 +234,38 @@ mod tests {
         // Entries missing optional fields get volume 0 and speed 1.
         let w: Wallpaper = toml::from_str("id = 1\nkind = \"gif\"\npath = \"x.gif\"").unwrap();
         assert_eq!((w.speed, w.volume, w.fit), (1.0, 0.0, Fit::Fill));
+    }
+
+    #[test]
+    fn old_file_gets_taskbar_defaults() {
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("settings.toml");
+        fs::write(&p, "version = 1\ntheme = \"dark\"\nwelcome_done = true\n").unwrap();
+        let Loaded::Fine(s) = load(&p).unwrap() else {
+            panic!("old file should load")
+        };
+        assert_eq!(s.theme, Theme::Dark);
+        assert!(s.wallpaper_on);
+        assert!(!s.taskbar.on);
+        assert!(!s.taskbar.explorer_part);
+        assert_eq!(s.taskbar.desktop.look, crate::taskbar::Look::Clear);
+    }
+
+    #[test]
+    fn taskbar_settings_are_saved() {
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("settings.toml");
+        let s = Settings {
+            wallpaper_on: false,
+            taskbar: TaskbarSettings {
+                on: true,
+                maximised_window: Some(crate::taskbar::Appearance::NORMAL),
+                ..TaskbarSettings::default()
+            },
+            ..Settings::default()
+        };
+        save(&p, &s).unwrap();
+        assert_eq!(load(&p).unwrap(), Loaded::Fine(s));
     }
 
     #[test]

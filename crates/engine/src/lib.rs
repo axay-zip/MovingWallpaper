@@ -7,6 +7,7 @@ pub mod library;
 pub mod pacing;
 pub mod pause;
 pub mod settings;
+pub mod taskbar;
 
 pub use display::{Changes, Display, plan_changes};
 pub use estimate::{Estimate, Limits, Media, Screen, Trial, Verdict, estimate, verdict};
