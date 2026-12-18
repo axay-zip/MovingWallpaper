@@ -1,12 +1,13 @@
 //! Writes the default wallpapers with Windows' own H.264 encoder:
 //!
-//! `make-defaults <folder>` writes `default-16x9.mp4`, `default-21x9.mp4` and
-//! `default-9x16.mp4`, each 12 s at 30 fps and at most 8 MB.
+//! `make-defaults <folder>` writes `default-<16x9|21x9|9x16>-<dawn|dusk>.mp4`,
+//! each 12 s at 30 fps and at most 8 MB: dawn for Windows' light mode, dusk
+//! for its dark mode.
 //! `make-defaults <folder> --stills` writes one picture of each as a PPM.
 
 use std::path::{Path, PathBuf};
 
-use make_defaults::{FPS, FRAMES, Shape, render};
+use make_defaults::{FPS, FRAMES, Shape, Time, file_name, render};
 
 /// 8 MB at most for 12 s leaves room below 5.3 Mbit/s.
 const BITRATE: u32 = 4_500_000;
@@ -24,39 +25,38 @@ fn main() {
     }
     let stills = args.iter().any(|a| a == "--stills");
     for shape in Shape::ALL {
-        let file = folder.join(shape.file_name());
-        let result = if stills {
-            write_still(shape, &file.with_extension("ppm"))
-        } else {
-            encode(shape, &file)
-        };
-        match result {
-            Ok(()) if stills => println!("{}: still written", shape.file_name()),
-            Ok(()) => {
-                let bytes = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
-                println!(
-                    "{}: {:.1} MB",
-                    shape.file_name(),
-                    bytes as f64 / 1_048_576.0
-                );
-                if bytes > MAX_BYTES {
-                    eprintln!("{} is over 8 MB", shape.file_name());
+        for time in Time::ALL {
+            let name = file_name(shape, time);
+            let file = folder.join(&name);
+            let result = if stills {
+                write_still(shape, time, &file.with_extension("ppm"))
+            } else {
+                encode(shape, time, &file)
+            };
+            match result {
+                Ok(()) if stills => println!("{name}: still written"),
+                Ok(()) => {
+                    let bytes = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+                    println!("{name}: {:.1} MB", bytes as f64 / 1_048_576.0);
+                    if bytes > MAX_BYTES {
+                        eprintln!("{name} is over 8 MB");
+                        std::process::exit(1);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("{name}: {e}");
                     std::process::exit(1);
                 }
-            }
-            Err(e) => {
-                eprintln!("{}: {e}", shape.file_name());
-                std::process::exit(1);
             }
         }
     }
 }
 
 /// The first frame, at full size, as a plain PPM picture.
-fn write_still(shape: Shape, file: &Path) -> Result<(), String> {
+fn write_still(shape: Shape, time: Time, file: &Path) -> Result<(), String> {
     let (w, h) = shape.size();
     let mut bytes = format!("P6\n{w} {h}\n255\n").into_bytes();
-    bytes.extend(render(shape, 0, (w, h)));
+    bytes.extend(render(shape, time, 0, (w, h)));
     std::fs::write(file, bytes).map_err(|e| e.to_string())
 }
 
@@ -95,7 +95,7 @@ fn to_nv12(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
 }
 
 #[cfg(windows)]
-fn encode(shape: Shape, file: &Path) -> Result<(), String> {
+fn encode(shape: Shape, time: Time, file: &Path) -> Result<(), String> {
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
     use windows::core::{GUID, HSTRING};
@@ -128,7 +128,7 @@ fn encode(shape: Shape, file: &Path) -> Result<(), String> {
             writer.BeginWriting()?;
             let at = |f: u32| i64::from(f) * 10_000_000 / i64::from(FPS);
             for frame in 0..FRAMES {
-                let nv12 = to_nv12(&render(shape, frame, (w, h)), w as usize, h as usize);
+                let nv12 = to_nv12(&render(shape, time, frame, (w, h)), w as usize, h as usize);
                 let buffer = MFCreateMemoryBuffer(nv12.len() as u32)?;
                 let mut data = std::ptr::null_mut();
                 buffer.Lock(&mut data, None, None)?;
@@ -150,6 +150,6 @@ fn encode(shape: Shape, file: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn encode(_: Shape, _: &Path) -> Result<(), String> {
+fn encode(_: Shape, _: Time, _: &Path) -> Result<(), String> {
     Err("Encoding needs Windows' own encoder.".into())
 }

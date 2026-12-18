@@ -159,6 +159,11 @@ impl Real {
         self.copying = false;
     }
 
+    /// Where the installer puts the default wallpapers, beside the program.
+    fn defaults_folder(&self) -> PathBuf {
+        self.places.program_dir.join("defaults")
+    }
+
     fn thumbnail_folder(&self) -> PathBuf {
         self.places.local.join("thumbnails")
     }
@@ -284,14 +289,25 @@ impl Platform for Real {
         })
     }
 
-    fn default_wallpaper(&self, shape: Shape) -> Option<PathBuf> {
-        let name = match shape {
-            Shape::Wide16x9 => "default-16x9.mp4",
-            Shape::Ultra21x9 => "default-21x9.mp4",
-            Shape::Tall9x16 => "default-9x16.mp4",
-        };
-        let path = self.places.program_dir.join("defaults").join(name);
+    fn default_wallpaper(&self, shape: Shape, dark: bool) -> Option<PathBuf> {
+        let path = self.defaults_folder().join(default_name(shape, dark));
         path.is_file().then_some(path)
+    }
+
+    fn windows_dark(&self) -> bool {
+        platform_windows::theme::apps_dark()
+    }
+
+    fn default_twin(&self, path: &Path, dark: bool) -> Option<PathBuf> {
+        if path.parent()? != self.defaults_folder() {
+            return None;
+        }
+        let name = path.file_name()?.to_str()?;
+        let shape = [Shape::Wide16x9, Shape::Ultra21x9, Shape::Tall9x16]
+            .into_iter()
+            .find(|s| [false, true].iter().any(|d| default_name(*s, *d) == name))?;
+        let twin = self.defaults_folder().join(default_name(shape, dark));
+        twin.is_file().then_some(twin)
     }
 
     fn start(&mut self, key: Key, play: &Play, displays: &[String], at: i64) {
@@ -616,4 +632,14 @@ fn thumbnail_name(w: &Wallpaper) -> String {
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     format!("{}-{hash:016x}.jpg", w.id)
+}
+
+/// `default-16x9-dawn.mp4` and so on, as `make-defaults` writes them.
+fn default_name(shape: Shape, dark: bool) -> String {
+    let tag = match shape {
+        Shape::Wide16x9 => "16x9",
+        Shape::Ultra21x9 => "21x9",
+        Shape::Tall9x16 => "9x16",
+    };
+    format!("default-{tag}-{}.mp4", if dark { "dusk" } else { "dawn" })
 }

@@ -4,4 +4,7 @@ name = "Moving Wallpaper"
 identifier = "app.movingwallpaper.provisional"
 
 [icons]
-# Paths are filled in when the artwork exists.
+# The logo: a moon over hills at dusk. The small version is for 16-32 px.
+logo = "assets/logo/logo.svg"
+logo_small = "assets/logo/logo-small.svg"
+windows = "assets/logo/icon.ico"

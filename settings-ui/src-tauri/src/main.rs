@@ -65,24 +65,9 @@ fn is_dark(choice: Theme, windows_dark: bool) -> bool {
     }
 }
 
-/// Windows' "app mode": 0 in `AppsUseLightTheme` means dark.
+/// Windows' app mode, light or dark.
 fn windows_is_dark() -> bool {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-    use windows::core::w;
-    let mut value = 1u32;
-    let mut size = size_of::<u32>() as u32;
-    let read = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
-            w!("AppsUseLightTheme"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some((&mut value as *mut u32).cast()),
-            Some(&mut size),
-        )
-    };
-    read.is_ok() && value == 0
+    platform_windows::theme::apps_dark()
 }
 
 /// Windows' text size (Settings > Accessibility > Text size), 1 for 100%.

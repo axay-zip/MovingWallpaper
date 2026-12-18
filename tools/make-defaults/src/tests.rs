@@ -17,9 +17,9 @@ fn difference(a: &[u8], b: &[u8]) -> f64 {
 
 #[test]
 fn first_and_last_frames_join() {
-    for shape in Shape::ALL {
+    for (shape, time) in every() {
         let size = small(shape);
-        let frames: Vec<Vec<u8>> = (0..FRAMES).map(|f| render(shape, f, size)).collect();
+        let frames: Vec<Vec<u8>> = (0..FRAMES).map(|f| render(shape, time, f, size)).collect();
         let steps: Vec<f64> = frames
             .windows(2)
             .map(|p| difference(&p[0], &p[1]))
@@ -37,20 +37,24 @@ fn first_and_last_frames_join() {
 #[test]
 fn same_input_same_picture() {
     let size = small(Shape::Wide);
-    assert_eq!(render(Shape::Wide, 17, size), render(Shape::Wide, 17, size));
-    assert_ne!(render(Shape::Wide, 17, size), render(Shape::Wide, 18, size));
+    let at = |frame| render(Shape::Wide, Time::Dusk, frame, size);
+    assert_eq!(at(17), at(17));
+    assert_ne!(at(17), at(18));
 }
 
 #[test]
 fn each_shape_has_its_own_composition() {
-    let all: Vec<Composition> = Shape::ALL.iter().map(|s| composition(*s)).collect();
+    let all: Vec<Composition> = Shape::ALL
+        .iter()
+        .map(|s| composition(*s, Time::Dusk))
+        .collect();
     for (i, a) in all.iter().enumerate() {
         for b in &all[i + 1..] {
             assert_ne!(a, b, "two shapes share one composition");
         }
     }
-    for shape in Shape::ALL {
-        let c = composition(shape);
+    for (shape, time) in every() {
+        let c = composition(shape, time);
         let (w, h) = shape.size();
         let (w, h) = (f64::from(w), f64::from(h));
         // The sun, the one thing people look at, keeps 10% from every edge.
@@ -83,5 +87,50 @@ fn sizes_are_the_plan_s() {
 
 #[test]
 fn pictures_have_the_size_asked_for() {
-    assert_eq!(render(Shape::Tall, 0, (90, 160)).len(), 90 * 160 * 3);
+    assert_eq!(
+        render(Shape::Tall, Time::Dawn, 0, (90, 160)).len(),
+        90 * 160 * 3
+    );
+}
+
+fn every() -> impl Iterator<Item = (Shape, Time)> {
+    Shape::ALL
+        .into_iter()
+        .flat_map(|s| Time::ALL.into_iter().map(move |t| (s, t)))
+}
+
+#[test]
+fn dawn_and_dusk_differ_only_in_colour() {
+    for shape in Shape::ALL {
+        let (dawn, dusk) = (
+            composition(shape, Time::Dawn),
+            composition(shape, Time::Dusk),
+        );
+        assert_eq!((dawn.sun, dawn.sun_radius), (dusk.sun, dusk.sun_radius));
+        let geometry = |c: &Composition| {
+            c.layers
+                .iter()
+                .map(|l| (l.top, l.span, l.hills, l.drift))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(geometry(&dawn), geometry(&dusk));
+        assert_ne!(dawn.sky, dusk.sky);
+    }
+}
+
+#[test]
+fn dawn_is_the_lighter_one() {
+    let size = small(Shape::Wide);
+    let mean = |t| {
+        let p = render(Shape::Wide, t, 0, size);
+        p.iter().map(|v| f64::from(*v)).sum::<f64>() / p.len() as f64
+    };
+    assert!(mean(Time::Dawn) > mean(Time::Dusk) + 40.0);
+}
+
+#[test]
+fn the_names_say_which_is_which() {
+    assert_eq!(file_name(Shape::Wide, Time::Dawn), "default-16x9-dawn.mp4");
+    assert_eq!(file_name(Shape::Ultra, Time::Dusk), "default-21x9-dusk.mp4");
+    assert_eq!(file_name(Shape::Tall, Time::Dawn), "default-9x16-dawn.mp4");
 }

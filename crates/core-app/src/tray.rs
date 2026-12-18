@@ -70,35 +70,26 @@ impl Tray {
             .with_tooltip(name)
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
-            .with_icon(placeholder_icon()?)
+            .with_icon(logo_icon()?)
             .build()
             .map_err(|e| e.to_string())?;
         Ok(Tray { _icon: icon })
     }
 }
 
-/// A plain icon until the real logo exists: a rounded square with a wave.
-fn placeholder_icon() -> Result<Icon, String> {
-    const SIZE: u32 = 32;
-    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let (fx, fy) = (x as f32, y as f32);
-            let corner = |cx: f32, cy: f32| ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt() > 6.0;
-            let outside = (fx < 6.0 && fy < 6.0 && corner(6.0, 6.0))
-                || (fx > 25.0 && fy < 6.0 && corner(25.0, 6.0))
-                || (fx < 6.0 && fy > 25.0 && corner(6.0, 25.0))
-                || (fx > 25.0 && fy > 25.0 && corner(25.0, 25.0));
-            let wave = 18.0 + 4.0 * (fx / 5.0).sin();
-            let (r, g, b, a) = if outside {
-                (0, 0, 0, 0)
-            } else if fy > wave {
-                (0x1D, 0x9E, 0x75, 255)
-            } else {
-                (0x53, 0x4A, 0xB7, 255)
-            };
-            rgba.extend_from_slice(&[r, g, b, a]);
-        }
+/// The logo's small version, 32 x 32 RGBA, made with the rest of the
+/// artwork in `assets/logo`.
+const TRAY_RGBA: &[u8] = include_bytes!("../../../assets/logo/tray-32.rgba");
+
+fn logo_icon() -> Result<Icon, String> {
+    Icon::from_rgba(TRAY_RGBA.to_vec(), 32, 32).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_tray_picture_is_32_by_32() {
+        assert_eq!(super::TRAY_RGBA.len(), 32 * 32 * 4);
+        assert!(super::logo_icon().is_ok());
     }
-    Icon::from_rgba(rgba, SIZE, SIZE).map_err(|e| e.to_string())
 }

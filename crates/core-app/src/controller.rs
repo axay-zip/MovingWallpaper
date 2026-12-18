@@ -42,7 +42,14 @@ pub trait Platform {
     /// Costs of a file, or `None` while this version cannot work them out.
     fn inspect(&mut self, path: &Path, screens: &[Screen], quality: Quality) -> Option<Inspection>;
     /// The default wallpaper for a screen of this shape, if it is installed.
-    fn default_wallpaper(&self, shape: Shape) -> Option<PathBuf>;
+    /// The default wallpaper for a screen of this shape, if it is installed:
+    /// dawn for Windows' light mode, dusk for its dark mode.
+    fn default_wallpaper(&self, shape: Shape, dark: bool) -> Option<PathBuf>;
+    /// Whether Windows' apps are set to dark.
+    fn windows_dark(&self) -> bool;
+    /// If `path` is one of the default wallpapers, the one of them for this
+    /// mode (which may be `path` itself).
+    fn default_twin(&self, path: &Path, dark: bool) -> Option<PathBuf>;
 
     /// Starts playing on these displays from `at` (100 ns units).
     fn start(&mut self, key: Key, play: &Play, displays: &[String], at: i64);
@@ -325,9 +332,39 @@ impl<P: Platform> Controller<P> {
                 self.platform.open_window("welcome");
             }
         }
+        // Windows may have changed between light and dark while it was quit.
+        self.follow_windows_mode();
         // Only those missing are made, so this is cheap on later starts.
         self.platform.make_thumbnails(&self.settings.library);
         self.refresh();
+    }
+
+    /// Windows changed between light and dark: a default wallpaper turns
+    /// from dawn to dusk or back. Wallpapers the person chose stay.
+    pub fn windows_theme_changed(&mut self) {
+        if self.follow_windows_mode() {
+            self.platform.make_thumbnails(&self.settings.library);
+            self.refresh();
+        }
+    }
+
+    /// Swaps each default wallpaper for its twin of the current mode. True
+    /// if anything changed.
+    fn follow_windows_mode(&mut self) -> bool {
+        let dark = self.platform.windows_dark();
+        let mut changed = false;
+        for w in &mut self.settings.library {
+            if let Some(twin) = self.platform.default_twin(&w.path, dark)
+                && twin != w.path
+            {
+                w.path = twin;
+                changed = true;
+            }
+        }
+        if changed {
+            self.platform.save(&self.settings);
+        }
+        changed
     }
 
     /// First opening: the default wallpaper on every display, if nothing is
@@ -345,7 +382,8 @@ impl<P: Platform> Controller<P> {
             return;
         };
         let size = area_size(primary.area);
-        let Some(path) = self.platform.default_wallpaper(nearest_shape(size)) else {
+        let dark = self.platform.windows_dark();
+        let Some(path) = self.platform.default_wallpaper(nearest_shape(size), dark) else {
             tracing::warn!("the default wallpaper is not installed");
             return;
         };

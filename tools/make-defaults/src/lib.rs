@@ -31,14 +31,36 @@ impl Shape {
         }
     }
 
-    /// The name the app looks for beside it, in `defaults\`.
-    pub fn file_name(self) -> &'static str {
+    fn tag(self) -> &'static str {
         match self {
-            Shape::Wide => "default-16x9.mp4",
-            Shape::Ultra => "default-21x9.mp4",
-            Shape::Tall => "default-9x16.mp4",
+            Shape::Wide => "16x9",
+            Shape::Ultra => "21x9",
+            Shape::Tall => "9x16",
         }
     }
+}
+
+/// Dawn for Windows' light mode, dusk for its dark mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Time {
+    Dawn,
+    Dusk,
+}
+
+impl Time {
+    pub const ALL: [Time; 2] = [Time::Dawn, Time::Dusk];
+
+    fn tag(self) -> &'static str {
+        match self {
+            Time::Dawn => "dawn",
+            Time::Dusk => "dusk",
+        }
+    }
+}
+
+/// The name the app looks for beside it, in `defaults\`.
+pub fn file_name(shape: Shape, time: Time) -> String {
+    format!("default-{}-{}.mp4", shape.tag(), time.tag())
 }
 
 /// One range of hills.
@@ -64,6 +86,8 @@ pub struct Composition {
     /// As a share of the shorter side.
     pub sun_radius: f64,
     pub sky: [[f64; 3]; 3],
+    /// The sun's disc and its glow.
+    pub sun_colours: [[f64; 3]; 2],
     /// Furthest first.
     pub layers: Vec<Layer>,
 }
@@ -76,33 +100,62 @@ const fn rgb(hex: u32) -> [f64; 3] {
     ]
 }
 
-/// The colours of dusk, from the far hills to the near ones.
-const HILLS: [[f64; 3]; 5] = [
-    rgb(0x9a87b0),
-    rgb(0x77668f),
-    rgb(0x574a72),
-    rgb(0x3b3257),
-    rgb(0x241e3a),
-];
-const SKY: [[f64; 3]; 3] = [rgb(0x1e2649), rgb(0x5d4b7c), rgb(0xf0a98c)];
+/// The colours of each time: the hills from far to near, the sky from the
+/// top down, and the sun's disc and glow.
+struct Palette {
+    hills: [[f64; 3]; 5],
+    sky: [[f64; 3]; 3],
+    sun: [[f64; 3]; 2],
+}
 
-fn layer(i: usize, top: f64, span: f64, hills: u32, drift: i32) -> Layer {
+const DUSK: Palette = Palette {
+    hills: [
+        rgb(0x9a87b0),
+        rgb(0x77668f),
+        rgb(0x574a72),
+        rgb(0x3b3257),
+        rgb(0x241e3a),
+    ],
+    sky: [rgb(0x1e2649), rgb(0x5d4b7c), rgb(0xf0a98c)],
+    sun: [rgb(0xffe6c7), rgb(0xffd2a8)],
+};
+
+/// Pale sky, warm low light, hills in soft lilac to slate.
+const DAWN: Palette = Palette {
+    hills: [
+        rgb(0xe3c9d6),
+        rgb(0xc9a9c4),
+        rgb(0xa487ab),
+        rgb(0x7a6690),
+        rgb(0x52476e),
+    ],
+    sky: [rgb(0x9cc4ea), rgb(0xf3cfd4), rgb(0xffd9a8)],
+    sun: [rgb(0xfff6e0), rgb(0xffe2b0)],
+};
+
+fn layer(palette: &Palette, i: usize, top: f64, span: f64, hills: u32, drift: i32) -> Layer {
     Layer {
         top,
         span,
         hills,
         drift,
         seed: i as f64 * 1.618,
-        colour: HILLS[i],
+        colour: palette.hills[i],
     }
 }
 
-pub fn composition(shape: Shape) -> Composition {
+pub fn composition(shape: Shape, time: Time) -> Composition {
+    let p = match time {
+        Time::Dawn => &DAWN,
+        Time::Dusk => &DUSK,
+    };
+    let layer = |i, top, span, hills, drift| layer(p, i, top, span, hills, drift);
     match shape {
         Shape::Wide => Composition {
             sun: (0.66, 0.34),
             sun_radius: 0.085,
-            sky: SKY,
+            sky: p.sky,
+            sun_colours: p.sun,
             layers: vec![
                 layer(0, 0.42, 0.14, 3, 1),
                 layer(1, 0.50, 0.14, 3, 1),
@@ -114,7 +167,8 @@ pub fn composition(shape: Shape) -> Composition {
         Shape::Ultra => Composition {
             sun: (0.72, 0.36),
             sun_radius: 0.09,
-            sky: SKY,
+            sky: p.sky,
+            sun_colours: p.sun,
             layers: vec![
                 layer(0, 0.44, 0.13, 4, 1),
                 layer(1, 0.52, 0.13, 4, 1),
@@ -126,7 +180,8 @@ pub fn composition(shape: Shape) -> Composition {
         Shape::Tall => Composition {
             sun: (0.5, 0.27),
             sun_radius: 0.11,
-            sky: SKY,
+            sky: p.sky,
+            sun_colours: p.sun,
             layers: vec![
                 layer(0, 0.50, 0.09, 2, 1),
                 layer(1, 0.57, 0.09, 2, 1),
@@ -183,8 +238,8 @@ fn grain(x: u32, y: u32) -> f64 {
 
 /// Frame `frame` of the loop for `shape`, drawn at `size`, as RGB bytes row
 /// by row. The same input always gives the same picture.
-pub fn render(shape: Shape, frame: u32, size: (u32, u32)) -> Vec<u8> {
-    let c = composition(shape);
+pub fn render(shape: Shape, time: Time, frame: u32, size: (u32, u32)) -> Vec<u8> {
+    let c = composition(shape, time);
     let (w, h) = (size.0.max(1), size.1.max(1));
     let (wf, hf) = (f64::from(w), f64::from(h));
     let t = f64::from(frame % FRAMES) / f64::from(FRAMES);
@@ -212,9 +267,9 @@ pub fn render(shape: Shape, frame: u32, size: (u32, u32)) -> Vec<u8> {
             let mut colour = base;
             let d = ((xc - sx).powi(2) + (yc - sy).powi(2)).sqrt();
             let glow = (-(d / (radius * 3.2)).powi(2)).exp() * (0.28 + 0.08 * breath);
-            colour = mix(colour, rgb(0xffd2a8), glow);
+            colour = mix(colour, c.sun_colours[1], glow);
             let disc = ((radius - d) / 1.5 + 0.5).clamp(0.0, 1.0);
-            colour = mix(colour, rgb(0xffe6c7), disc);
+            colour = mix(colour, c.sun_colours[0], disc);
             for (l, edge) in c.layers.iter().zip(&ridges) {
                 let cover = ((yc - edge[x as usize]) / 1.5 + 0.5).clamp(0.0, 1.0);
                 if cover > 0.0 {

@@ -1,10 +1,17 @@
 <script lang="ts">
-  // The app's mark. A placeholder until the logo is chosen; the tray and
-  // window icons use the same shape.
+  // The app's logo, as in assets/logo/logo.svg: a moon over hills at dusk.
   let { size = 64 }: { size?: number } = $props()
 </script>
 
-<svg width={size} height={size} viewBox="0 0 256 256" aria-hidden="true">
-  <rect x="16" y="16" width="224" height="224" rx="48" fill="var(--accent)" />
-  <rect x="64" y="104" width="128" height="48" rx="24" fill="var(--accent-text)" opacity="0.9" />
+<svg width={size} height={size} viewBox="0 0 1024 1024" aria-hidden="true">
+  <defs>
+    <linearGradient id="mark-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#262d5a"/><stop offset="1" stop-color="#8c5f9a"/></linearGradient>
+    <clipPath id="mark-tile"><rect width="1024" height="1024" rx="220"/></clipPath>
+  </defs>
+  <g clip-path="url(#mark-tile)">
+    <rect width="1024" height="1024" fill="url(#mark-sky)"/>
+    <circle cx="650" cy="330" r="150" fill="#ffe6c7"/>
+    <path d="M0 1024 L0 613.4 L16 603.5 L32 594.1 L48 585.3 L64 577.3 L80 570.1 L96 563.9 L112 558.8 L128 554.8 L144 552.0 L160 550.4 L176 550.0 L192 550.9 L208 553.0 L224 556.4 L240 560.9 L256 566.4 L272 573.1 L288 580.6 L304 588.9 L320 598.0 L336 607.7 L352 617.8 L368 628.2 L384 638.7 L400 649.3 L416 659.8 L432 670.0 L448 679.7 L464 688.9 L480 697.5 L496 705.2 L512 712.1 L528 717.9 L544 722.7 L560 726.3 L576 728.7 L592 729.9 L608 729.8 L624 728.5 L640 726.0 L656 722.3 L672 717.4 L688 711.5 L704 704.5 L720 696.7 L736 688.1 L752 678.8 L768 669.0 L784 658.8 L800 648.3 L816 637.7 L832 627.2 L848 616.8 L864 606.7 L880 597.1 L896 588.1 L912 579.8 L928 572.4 L944 565.9 L960 560.4 L976 556.0 L992 552.8 L1008 550.8 L1024 550.0 L1024 1024 Z" fill="#6a588e"/>
+    <path d="M0 1024 L0 699.2 L16 704.7 L32 710.8 L48 717.4 L64 724.5 L80 732.1 L96 740.0 L112 748.3 L128 756.7 L144 765.4 L160 774.2 L176 783.0 L192 791.8 L208 800.6 L224 809.1 L240 817.4 L256 825.5 L272 833.2 L288 840.4 L304 847.2 L320 853.5 L336 859.2 L352 864.3 L368 868.7 L384 872.4 L400 875.4 L416 877.7 L432 879.2 L448 879.9 L464 879.9 L480 879.0 L496 877.4 L512 875.1 L528 872.0 L544 868.2 L560 863.6 L576 858.5 L592 852.7 L608 846.4 L624 839.5 L640 832.2 L656 824.4 L672 816.4 L688 808.0 L704 799.4 L720 790.7 L736 781.9 L752 773.0 L768 764.3 L784 755.6 L800 747.2 L816 738.9 L832 731.1 L848 723.6 L864 716.5 L880 709.9 L896 703.9 L912 698.5 L928 693.7 L944 689.6 L960 686.2 L976 683.5 L992 681.5 L1008 680.4 L1024 680.0 L1024 1024 Z" fill="#2e264a"/>
+  </g>
 </svg>

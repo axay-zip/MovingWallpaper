@@ -18,6 +18,7 @@ pub mod startup;
 pub mod still;
 #[cfg(test)]
 mod test_support;
+pub mod theme;
 mod timeline;
 pub mod video;
 pub mod watcher;

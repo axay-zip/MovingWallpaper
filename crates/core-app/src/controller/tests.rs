@@ -31,7 +31,10 @@ struct Fake {
     files: BTreeSet<PathBuf>,
     windows: Vec<AppWindow>,
     verdict: Option<Verdict>,
+    /// Whether the defaults are installed: `d-dawn.mp4` and `d-dusk.mp4`.
     default: Option<PathBuf>,
+    /// Windows is in dark mode.
+    dark: Cell<bool>,
     pushes: usize,
     /// What starting a copy answers.
     optimize: Result<(), String>,
@@ -50,12 +53,14 @@ impl Fake {
             files: [
                 PathBuf::from("a.mp4"),
                 PathBuf::from("b.mp4"),
-                PathBuf::from("d.mp4"),
+                PathBuf::from("d-dawn.mp4"),
+                PathBuf::from("d-dusk.mp4"),
             ]
             .into(),
             windows: Vec::new(),
             verdict: None,
-            default: Some(PathBuf::from("d.mp4")),
+            default: Some(PathBuf::from("d")),
+            dark: Cell::new(false),
             pushes: 0,
             optimize: Ok(()),
             inspected_with: None,
@@ -125,8 +130,19 @@ impl Platform for Fake {
             can_optimize: false,
         })
     }
-    fn default_wallpaper(&self, _: Shape) -> Option<PathBuf> {
-        self.default.clone()
+    fn default_wallpaper(&self, _: Shape, dark: bool) -> Option<PathBuf> {
+        let time = if dark { "dusk" } else { "dawn" };
+        self.default
+            .as_ref()
+            .map(|_| PathBuf::from(format!("d-{time}.mp4")))
+    }
+    fn windows_dark(&self) -> bool {
+        self.dark.get()
+    }
+    fn default_twin(&self, path: &Path, dark: bool) -> Option<PathBuf> {
+        let name = path.to_str()?;
+        name.starts_with("d-")
+            .then(|| PathBuf::from(if dark { "d-dusk.mp4" } else { "d-dawn.mp4" }))
     }
     fn set_volume(&mut self, key: Key, play: &Play) {
         self.calls.push(Call::Volume(key, play.volume));
@@ -297,7 +313,7 @@ fn first_opening_applies_default_and_opens_welcome() {
         c.platform.starts(),
         vec![&Call::Start(
             1,
-            "d.mp4".into(),
+            "d-dawn.mp4".into(),
             vec!["A".into(), "B".into()],
             0
         )]
@@ -1151,4 +1167,58 @@ fn the_reason_for_no_still_reaches_the_window() {
     // A still that works later clears it.
     c.still_done("B", 1, Ok(()));
     assert_eq!(c.state().still_note, None);
+}
+
+#[test]
+fn the_default_is_dusk_in_dark_mode() {
+    let fake = Fake::new();
+    fake.dark.set(true);
+    let mut c = Controller::new(fake, Settings::default(), two());
+    c.launch(Launch::Normal, None);
+    assert_eq!(c.settings().library[0].path, PathBuf::from("d-dusk.mp4"));
+}
+
+#[test]
+fn a_default_follows_windows_light_or_dark() {
+    let mut c = controller(Settings::default(), two());
+    c.launch(Launch::Normal, None);
+    assert_eq!(c.settings().library[0].path, PathBuf::from("d-dawn.mp4"));
+    c.platform.dark.set(true);
+    c.windows_theme_changed();
+    assert_eq!(c.settings().library[0].path, PathBuf::from("d-dusk.mp4"));
+    assert!(
+        matches!(c.platform.starts().last(), Some(Call::Start(_, p, _, _)) if p == Path::new("d-dusk.mp4"))
+    );
+    assert!(c.platform.calls.contains(&Call::Save));
+    // Nothing changes when the mode stays.
+    let calls = c.platform.calls.len();
+    c.windows_theme_changed();
+    assert_eq!(c.platform.calls.len(), calls);
+}
+
+#[test]
+fn a_wallpaper_the_person_chose_is_not_swapped() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    c.platform.dark.set(true);
+    c.windows_theme_changed();
+    assert_eq!(c.settings().library[0].path, PathBuf::from("a.mp4"));
+}
+
+#[test]
+fn a_mode_changed_while_quit_is_followed_at_start() {
+    let mut s = playing_settings(&two());
+    s.library[0].path = PathBuf::from("d-dawn.mp4");
+    let fake = Fake::new();
+    fake.dark.set(true);
+    let mut c = Controller::new(fake, s, two());
+    c.launch(Launch::Background, None);
+    assert_eq!(c.settings().library[0].path, PathBuf::from("d-dusk.mp4"));
+    // It starts with the right one, not the old one first.
+    assert!(
+        c.platform
+            .starts()
+            .iter()
+            .all(|x| !matches!(x, Call::Start(_, p, _, _) if p == Path::new("d-dawn.mp4")))
+    );
 }

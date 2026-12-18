@@ -595,6 +595,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             _ => {}
         },
         WM_QUERYENDSESSION => return LRESULT(1),
+        WM_SETTINGCHANGE if l.0 != 0 => {
+            // SAFETY: with this message the text is a null-terminated string
+            // from Windows, valid for the call.
+            let text = unsafe { windows::core::PCWSTR(l.0 as *const u16).to_string() };
+            if text.is_ok_and(|t| platform_windows::theme::is_mode_change(&t)) {
+                with_app(|app| app.ctl.windows_theme_changed());
+            }
+        }
         WM_ENDSESSION if w.0 != 0 => {
             // Windows is shutting down: put the own background back first.
             with_app(|app| app.ctl.quit());
