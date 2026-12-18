@@ -39,5 +39,8 @@ compositor's graphics memory stayed flat during the 10 minutes.
 The default wallpapers are lighter than the test video: their trial measures
 about 125 MB of graphics memory for 16:9 and 9:16, and 163 MB for 21:9.
 
-Not yet measured: the compositor over 20 pause cycles (VERIFY before the first
-release).
+Over 20 pause and resume cycles from the tray's commands, the compositor's
+graphics memory went from 2237 MB to 2238 MB: flat. In that run Windows'
+background could not take a still (the computer had virtual desktops with their
+own backgrounds), so each pause kept the paused video loaded (348 MB) instead
+of showing the still; covered pauses free everything, as the table shows.
