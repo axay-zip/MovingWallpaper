@@ -1,0 +1,136 @@
+; The installer: per user, no administrator rights.
+;
+; Build the programs and the default wallpapers first (see docs/testing.md),
+; then: makensis installer\installer.nsi
+;
+; The name, identifier and version come from branding.toml and Cargo.toml,
+; so they live in one place.
+
+Unicode true
+ManifestDPIAware true
+RequestExecutionLevel user
+SetCompressor /SOLID lzma
+
+!include MUI2.nsh
+!include LogicLib.nsh
+
+!searchparse /file "..\branding.toml" `name = "` APP_NAME `"`
+!searchparse /file "..\branding.toml" `identifier = "` APP_ID `"`
+!searchparse /file "..\Cargo.toml" `version = "` APP_VERSION `"`
+
+!define CORE "core-app.exe"
+!define WINDOW "settings-window.exe"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
+!define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
+; Microsoft Edge WebView2 Runtime, as Microsoft documents it.
+!define WEBVIEW2 "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+
+Name "${APP_NAME}"
+OutFile "..\target\installer\${APP_NAME} ${APP_VERSION} setup.exe"
+; Programs apart from the app's data, which lives in "$LOCALAPPDATA\${APP_NAME}".
+InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
+InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
+
+VIProductVersion "${APP_VERSION}.0"
+VIAddVersionKey "ProductName" "${APP_NAME}"
+VIAddVersionKey "FileDescription" "${APP_NAME} setup"
+VIAddVersionKey "FileVersion" "${APP_VERSION}"
+VIAddVersionKey "ProductVersion" "${APP_VERSION}"
+VIAddVersionKey "LegalCopyright" "MIT licence"
+
+!define MUI_ICON "..\assets\logo\icon.ico"
+!define MUI_UNICON "..\assets\logo\icon.ico"
+!define MUI_ABORTWARNING
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${CORE}"
+!define MUI_FINISHPAGE_RUN_TEXT "Start ${APP_NAME} now"
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "..\LICENSE"
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+; Asks a running copy to quit, which also puts the own background back, and
+; closes the settings window. Used before an upgrade and on uninstalling.
+!macro StopRunning
+  ${If} ${FileExists} "$INSTDIR\${CORE}"
+    ExecWait '"$INSTDIR\${CORE}" --quit'
+  ${EndIf}
+  ; Without /F: the window is asked to close, as its close button would.
+  nsExec::Exec 'taskkill /IM "${WINDOW}"'
+  Pop $0
+  Sleep 1500
+!macroend
+
+Section "Install"
+  !insertmacro StopRunning
+
+  SetOutPath "$INSTDIR"
+  File "..\target\release\${CORE}"
+  File "..\target\release\${WINDOW}"
+  File "..\assets\logo\icon.ico"
+  File "..\LICENSE"
+  File "..\THIRD-PARTY-NOTICES.md"
+  SetOutPath "$INSTDIR\defaults"
+  ; Only the generated ones: dawn and dusk for each shape.
+  File "..\target\release\defaults\default-*-dawn.mp4"
+  File "..\target\release\defaults\default-*-dusk.mp4"
+  SetOutPath "$INSTDIR\licenses"
+  File /nonfatal /r "..\licenses\*.*"
+  SetOutPath "$INSTDIR"
+
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${CORE}" "" "$INSTDIR\icon.ico"
+
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP_NAME}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${APP_VERSION}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\icon.ico"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+
+  ; The settings window needs WebView2. Windows 11 has it; nothing is
+  ; downloaded here, the person is told where to get it.
+  ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\${WEBVIEW2}" "pv"
+  ${If} $0 == ""
+    ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\${WEBVIEW2}" "pv"
+  ${EndIf}
+  ${If} $0 == ""
+  ${OrIf} $0 == "0.0.0.0"
+    MessageBox MB_ICONINFORMATION|MB_OK "The wallpaper works now. Its settings window also needs Microsoft Edge WebView2 Runtime, which this computer does not have yet. You can get it free from Microsoft: https://developer.microsoft.com/microsoft-edge/webview2/" /SD IDOK
+  ${EndIf}
+SectionEnd
+
+Section "Uninstall"
+  !insertmacro StopRunning
+  ; If it was not running, its saved copy of the own background is put back.
+  ${If} ${FileExists} "$INSTDIR\${CORE}"
+    ExecWait '"$INSTDIR\${CORE}" --restore-background'
+  ${EndIf}
+  DeleteRegValue HKCU "${RUN_KEY}" "${APP_NAME}"
+
+  Delete "$SMPROGRAMS\${APP_NAME}.lnk"
+  Delete "$INSTDIR\${CORE}"
+  Delete "$INSTDIR\${WINDOW}"
+  Delete "$INSTDIR\icon.ico"
+  Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
+  RMDir /r "$INSTDIR\defaults"
+  RMDir /r "$INSTDIR\licenses"
+  Delete "$INSTDIR\uninstall.exe"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKCU "${UNINSTALL_KEY}"
+
+  ; Settings, thumbnails and smaller copies stay unless the person says so.
+  ; Their own videos are never touched: the app only refers to them.
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Also delete your ${APP_NAME} settings, thumbnails and smaller copies?$\n$\nYour own videos and GIFs are not deleted either way." /SD IDNO IDNO keep
+    RMDir /r "$APPDATA\${APP_NAME}"
+    RMDir /r "$LOCALAPPDATA\${APP_NAME}"
+    RMDir /r "$LOCALAPPDATA\${APP_ID}.settings"
+  keep:
+SectionEnd
