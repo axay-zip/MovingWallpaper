@@ -1,8 +1,9 @@
-//! The tray icon and its menu: Open, Pause or Resume, Next wallpaper, Quit.
+//! The tray icon and its menu: Open, Pause or Resume, Next wallpaper, the
+//! two switches (moving wallpaper, taskbar look), Quit.
 //! Clicks are posted to the program's window, which handles them on its own
 //! thread.
 
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -13,9 +14,13 @@ pub const OPEN: usize = 1;
 pub const PAUSE: usize = 2;
 pub const NEXT: usize = 3;
 pub const QUIT: usize = 4;
+pub const WALLPAPER: usize = 5;
+pub const TASKBAR: usize = 6;
 
 pub struct Tray {
     _icon: TrayIcon,
+    wallpaper: CheckMenuItem,
+    taskbar: CheckMenuItem,
 }
 
 impl Tray {
@@ -23,12 +28,17 @@ impl Tray {
         let open = MenuItem::with_id("open", "Open", true, None);
         let pause = MenuItem::with_id("pause", "Pause or resume", true, None);
         let next = MenuItem::with_id("next", "Next wallpaper", true, None);
+        let wallpaper = CheckMenuItem::with_id("wallpaper", "Moving wallpaper", true, true, None);
+        let taskbar = CheckMenuItem::with_id("taskbar", "Taskbar look", true, false, None);
         let quit = MenuItem::with_id("quit", "Quit", true, None);
         let menu = Menu::new();
         menu.append_items(&[
             &open,
             &pause,
             &next,
+            &PredefinedMenuItem::separator(),
+            &wallpaper,
+            &taskbar,
             &PredefinedMenuItem::separator(),
             &quit,
         ])
@@ -50,6 +60,8 @@ impl Tray {
                 "pause" => PAUSE,
                 "next" => NEXT,
                 "quit" => QUIT,
+                "wallpaper" => WALLPAPER,
+                "taskbar" => TASKBAR,
                 _ => return,
             };
             post(command);
@@ -73,7 +85,17 @@ impl Tray {
             .with_icon(logo_icon()?)
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Tray { _icon: icon })
+        Ok(Tray {
+            _icon: icon,
+            wallpaper,
+            taskbar,
+        })
+    }
+
+    /// Shows the two switches as the settings have them.
+    pub fn set_checks(&self, wallpaper: bool, taskbar: bool) {
+        self.wallpaper.set_checked(wallpaper);
+        self.taskbar.set_checked(taskbar);
     }
 }
 

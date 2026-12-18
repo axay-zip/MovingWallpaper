@@ -74,6 +74,8 @@ struct App {
     requests: std::sync::Arc<std::sync::Mutex<Vec<Incoming>>>,
     _tray: Option<tray::Tray>,
     taskbar_created: u32,
+    /// The Explorer part's reports.
+    part_status: u32,
     attach: Option<AttachRetry>,
     sync_checks: u32,
     /// Window events that came while the app was busy, handled afterwards.
@@ -217,6 +219,7 @@ fn main() {
             requests,
             _tray: tray,
             taskbar_created,
+            part_status: platform_windows::taskbar::status_message(),
             attach,
             sync_checks: 0,
             later: Vec::new(),
@@ -224,7 +227,10 @@ fn main() {
             watchdog: Watchdog::new(),
         })
     });
-    with_app(|app| watch_shell(app, hwnd));
+    with_app(|app| {
+        watch_shell(app, hwnd);
+        sync_tray(app);
+    });
     if APP.with(|a| a.borrow().as_ref().is_some_and(|a| a.attach.is_some())) {
         schedule_attach(hwnd);
     }
@@ -506,6 +512,7 @@ fn request_message(app: &mut App) {
         // A window that left in the meantime simply gets no answer.
         let _ = responder.reply(reply);
     }
+    sync_tray(app);
 }
 
 fn tray_message(app: &mut App, command: usize) {
@@ -525,10 +532,31 @@ fn tray_message(app: &mut App, command: usize) {
             None => return,
         },
         tray::QUIT => Request::Quit,
+        tray::WALLPAPER => Request::SetSettings(protocol::SettingsPatch {
+            wallpaper_on: Some(!app.ctl.settings().wallpaper_on),
+            ..protocol::SettingsPatch::default()
+        }),
+        tray::TASKBAR => {
+            let mut t = app.ctl.settings().taskbar;
+            t.on = !t.on;
+            Request::SetSettings(protocol::SettingsPatch {
+                taskbar: Some(t),
+                ..protocol::SettingsPatch::default()
+            })
+        }
         _ => return,
     };
     if let Reply::Error { message, .. } = app.ctl.request(request) {
         tracing::warn!("tray: {message}");
+    }
+    sync_tray(app);
+}
+
+/// The tray's switches follow the settings, however they were changed.
+fn sync_tray(app: &App) {
+    if let Some(t) = app._tray.as_ref() {
+        let s = app.ctl.settings();
+        t.set_checks(s.wallpaper_on, s.taskbar.on);
     }
 }
 
@@ -586,23 +614,28 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     if handled_by_watcher {
         return LRESULT(0);
     }
-    let taskbar_created = APP.with(|cell| {
+    let (taskbar_created, part_status) = APP.with(|cell| {
         cell.try_borrow()
             .ok()
-            .and_then(|g| g.as_ref().map(|a| a.taskbar_created))
-            .unwrap_or(0)
+            .and_then(|g| g.as_ref().map(|a| (a.taskbar_created, a.part_status)))
+            .unwrap_or((0, 0))
     });
     match message {
         m if m == taskbar_created && m != 0 => {
             with_app(|app| {
                 reattach(app, hwnd);
                 watch_shell(app, hwnd);
+                app.ctl.explorer_back();
             });
+        }
+        m if m == part_status && m != 0 => {
+            with_app(|app| app.ctl.part_status(w.0, l.0));
         }
         WM_SHELL_LOST => {
             with_app(|app| {
                 tracing::info!("Explorer ended");
                 app.shell_watch = None;
+                app.ctl.explorer_lost();
                 check_shell(app, hwnd);
             });
             unsafe { SetTimer(Some(hwnd), TIMER_SHELL, SHELL_CHECK_MS, None) };

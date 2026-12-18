@@ -7,7 +7,7 @@
 
 use engine::pause::Reason;
 use engine::settings::{Quality, Spread, Theme};
-use engine::taskbar::TaskbarSettings;
+use engine::taskbar::{Method, TaskbarSettings};
 use engine::{Display, Estimate, Limits, Media, Settings, Verdict, Wallpaper};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
@@ -256,9 +256,47 @@ fn number_keys<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<u64, String>,
         .collect()
 }
 
+/// How the taskbar look is doing, for the settings window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "kind", content = "reason", rename_all = "snake_case")]
+pub enum TaskbarStatus {
+    #[default]
+    Off,
+    /// Connected; the taskbar has not shown the look yet.
+    Waiting,
+    On,
+    /// This Windows needs the Explorer part, which is not allowed.
+    NeedsExplorerPart,
+    /// The Explorer part was not checked on this Windows build.
+    Untested,
+    /// The app turned the Explorer part off, and why.
+    TurnedOff(String),
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskbarState {
+    pub method: Method,
+    pub status: TaskbarStatus,
+    /// The Windows build number.
+    pub build: u32,
+}
+
+impl Default for TaskbarState {
+    fn default() -> Self {
+        TaskbarState {
+            method: Method::Accent,
+            status: TaskbarStatus::Off,
+            build: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub settings: Settings,
+    #[serde(default)]
+    pub taskbar: TaskbarState,
     pub displays: Vec<Display>,
     pub usage: Usage,
     pub limits: Limits,
@@ -653,6 +691,11 @@ mod tests {
         settings.assigned.insert("d1".into(), 3);
         State {
             settings,
+            taskbar: TaskbarState {
+                method: Method::ExplorerPart,
+                status: TaskbarStatus::TurnedOff("Explorer stopped twice.".into()),
+                build: 26300,
+            },
             displays: vec![Display {
                 id: "d1".into(),
                 name: "Monitor".into(),

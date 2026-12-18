@@ -23,6 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_HIDE, ShowWindow}
 
 use crate::controller::{Key, Platform, Play};
 use crate::{WM_OPTIMIZE, WM_SESSION, WM_STILL, WM_THUMBNAILS};
+use engine::taskbar::{Appearance, Command, PartInit, Special};
 
 /// Where the app keeps its things and what it is called.
 pub struct Places {
@@ -75,6 +76,15 @@ pub struct Real {
     thumbnail_queue: Arc<Mutex<Vec<(PathBuf, PathBuf)>>>,
     pub server: Option<Server>,
     pub quit_requested: bool,
+    build: u32,
+    /// Explorer's process id and the connection number it accepted.
+    endpoint: Option<(u32, u32)>,
+}
+
+/// File name of the Explorer part as installed: versioned, because Explorer
+/// keeps an older one loaded until it restarts.
+pub fn explorer_part_name() -> String {
+    format!("explorer-part-{}.dll", env!("CARGO_PKG_VERSION"))
 }
 
 impl Real {
@@ -100,7 +110,18 @@ impl Real {
             thumbnail_queue: Arc::new(Mutex::new(Vec::new())),
             server,
             quit_requested: false,
+            build: platform_windows::taskbar::windows_build(),
+            endpoint: None,
         }
+    }
+
+    /// The Explorer part next to the program: installed name first, then
+    /// the name a development build has.
+    fn explorer_part(&self) -> Option<PathBuf> {
+        [explorer_part_name(), "explorer_part.dll".to_string()]
+            .into_iter()
+            .map(|n| self.places.program_dir.join(n))
+            .find(|p| p.is_file())
     }
 
     /// Makes one wallpaper window per display, or updates them.
@@ -589,6 +610,50 @@ impl Platform for Real {
         self.cancel_copy.store(true, Ordering::Relaxed);
         self.quit_requested = true;
         self.post(crate::WM_QUIT_APP);
+    }
+
+    fn windows_build(&self) -> u32 {
+        self.build
+    }
+
+    fn front_special(&self) -> Option<Special> {
+        platform_windows::taskbar::front_special()
+    }
+
+    fn taskbar_accent(&mut self, look: Option<Appearance>) {
+        for bar in platform_windows::taskbar::bars() {
+            let result = match &look {
+                Some(a) => platform_windows::taskbar::accent_apply(bar, a),
+                None => {
+                    platform_windows::taskbar::accent_reset(bar);
+                    Ok(())
+                }
+            };
+            if let Err(e) = result {
+                tracing::warn!("taskbar look not applied: {e}");
+            }
+        }
+    }
+
+    fn explorer_attach(&mut self) -> Result<(), String> {
+        let dll = self
+            .explorer_part()
+            .ok_or("The part that works inside Explorer is not installed.")?;
+        let pid = platform_windows::taskbar::explorer_pid().ok_or("Explorer is not running.")?;
+        let known = self.endpoint.filter(|(p, _)| *p == pid).map(|(_, n)| n);
+        let init = PartInit {
+            version: env!("CARGO_PKG_VERSION").into(),
+            core_pid: std::process::id(),
+            core_window: self.hwnd,
+        };
+        let n = platform_windows::taskbar::explorer_attach(&dll, &init, known)?;
+        tracing::info!("connected to Explorer {pid} as {n}");
+        self.endpoint = Some((pid, n));
+        Ok(())
+    }
+
+    fn taskbar_command(&mut self, c: Command) {
+        platform_windows::taskbar::send_command(c);
     }
 }
 

@@ -2,6 +2,8 @@ use std::cell::Cell;
 
 use super::*;
 use engine::estimate::{Estimate, Media};
+use engine::taskbar::{Appearance, Command, Look, Method, PartStatus, Special, TaskbarSettings};
+use protocol::TaskbarStatus;
 
 /// What the fake platform was asked to do, in order.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,6 +25,9 @@ enum Call {
     Progress(u64, u8),
     Volume(Key, f32),
     Thumbnails(Vec<u64>),
+    Accent(Option<Appearance>),
+    Attach,
+    Command(Command),
 }
 
 struct Fake {
@@ -43,6 +48,9 @@ struct Fake {
     volumes: BTreeMap<Key, f32>,
     /// Thumbnails that are made.
     thumbs: BTreeMap<u64, String>,
+    build: u32,
+    front: Option<Special>,
+    attach: Result<(), String>,
 }
 
 impl Fake {
@@ -66,7 +74,17 @@ impl Fake {
             inspected_with: None,
             volumes: BTreeMap::new(),
             thumbs: BTreeMap::new(),
+            build: 19045,
+            front: None,
+            attach: Ok(()),
         }
+    }
+
+    fn taskbar_calls(&self) -> Vec<&Call> {
+        self.calls
+            .iter()
+            .filter(|c| matches!(c, Call::Accent(_) | Call::Attach | Call::Command(_)))
+            .collect()
     }
 
     fn starts(&self) -> Vec<&Call> {
@@ -213,6 +231,22 @@ impl Platform for Fake {
     }
     fn push_progress(&mut self, id: u64, percent: u8) {
         self.calls.push(Call::Progress(id, percent));
+    }
+    fn windows_build(&self) -> u32 {
+        self.build
+    }
+    fn front_special(&self) -> Option<Special> {
+        self.front
+    }
+    fn taskbar_accent(&mut self, look: Option<Appearance>) {
+        self.calls.push(Call::Accent(look));
+    }
+    fn explorer_attach(&mut self) -> Result<(), String> {
+        self.calls.push(Call::Attach);
+        self.attach.clone()
+    }
+    fn taskbar_command(&mut self, c: Command) {
+        self.calls.push(Call::Command(c));
     }
 }
 
@@ -1221,4 +1255,231 @@ fn a_mode_changed_while_quit_is_followed_at_start() {
             .iter()
             .all(|x| !matches!(x, Call::Start(_, p, _, _) if p == Path::new("d-dawn.mp4")))
     );
+}
+
+// --- Taskbar look ----------------------------------------------------------
+
+const CLEAR: Appearance = Appearance {
+    look: Look::Clear,
+    color: 0,
+    line: true,
+};
+
+fn taskbar_settings(explorer_part: bool) -> Settings {
+    let mut s = playing_settings(&[display("A", 0, true)]);
+    s.taskbar = TaskbarSettings {
+        on: true,
+        explorer_part,
+        desktop: CLEAR,
+        ..TaskbarSettings::default()
+    };
+    s
+}
+
+fn taskbar_controller(build: u32, explorer_part: bool) -> Controller<Fake> {
+    let mut c = controller(taskbar_settings(explorer_part), vec![display("A", 0, true)]);
+    c.platform.build = build;
+    c.launch(Launch::Background, None);
+    c
+}
+
+#[test]
+fn accent_method_applies_the_look() {
+    let c = taskbar_controller(19045, false);
+    assert_eq!(
+        c.platform.taskbar_calls().last(),
+        Some(&&Call::Accent(Some(CLEAR)))
+    );
+    assert_eq!(c.state().taskbar.status, TaskbarStatus::On);
+    assert_eq!(c.state().taskbar.method, Method::Accent);
+}
+
+#[test]
+fn taskbar_off_resets_bars() {
+    let mut c = taskbar_controller(19045, false);
+    let mut t = c.settings().taskbar;
+    t.on = false;
+    c.request(Request::SetSettings(SettingsPatch {
+        taskbar: Some(t),
+        ..SettingsPatch::default()
+    }));
+    assert_eq!(
+        c.platform.taskbar_calls().last(),
+        Some(&&Call::Accent(None))
+    );
+    assert_eq!(c.state().taskbar.status, TaskbarStatus::Off);
+    let n = c.platform.taskbar_calls().len();
+    c.windows_changed();
+    assert_eq!(
+        c.platform.taskbar_calls().len(),
+        n,
+        "reset once, not on every change"
+    );
+}
+
+#[test]
+fn taskbar_look_off_by_default_touches_nothing() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    assert!(c.platform.taskbar_calls().is_empty());
+}
+
+#[test]
+fn wallpaper_off_keeps_taskbar_look() {
+    let mut c = taskbar_controller(19045, false);
+    assert_eq!(c.platform.starts().len(), 1);
+    c.request(Request::SetSettings(SettingsPatch {
+        wallpaper_on: Some(false),
+        ..SettingsPatch::default()
+    }));
+    assert!(c.platform.calls.contains(&Call::End(1)));
+    assert!(c.platform.calls.contains(&Call::Restore));
+    assert_eq!(
+        c.platform.taskbar_calls().last(),
+        Some(&&Call::Accent(Some(CLEAR)))
+    );
+    c.windows_changed();
+    assert_eq!(c.platform.starts().len(), 1, "no wallpaper starts again");
+}
+
+#[test]
+fn situation_chooses_the_look() {
+    let mut s = taskbar_settings(false);
+    s.taskbar.maximised_window = Some(Appearance::NORMAL);
+    let d = display("A", 0, true);
+    let mut c = controller(s, vec![d.clone()]);
+    c.launch(Launch::Background, None);
+    c.platform.windows = vec![full(&d)];
+    c.windows_changed();
+    assert_eq!(
+        c.platform.taskbar_calls().last(),
+        Some(&&Call::Accent(None))
+    );
+    c.platform.windows.clear();
+    c.platform.front = Some(Special::Start);
+    c.windows_changed();
+    assert_eq!(
+        c.platform.taskbar_calls().last(),
+        Some(&&Call::Accent(Some(CLEAR)))
+    );
+}
+
+#[test]
+fn newer_windows_needs_the_explorer_part() {
+    let c = taskbar_controller(26300, false);
+    assert!(c.platform.taskbar_calls().is_empty());
+    assert_eq!(c.state().taskbar.status, TaskbarStatus::NeedsExplorerPart);
+}
+
+#[test]
+fn explorer_part_attaches_once_and_sends_changes_only() {
+    let mut c = taskbar_controller(26300, true);
+    assert_eq!(
+        c.platform.taskbar_calls(),
+        vec![
+            &Call::Attach,
+            &Call::Command(Command::from_appearance(CLEAR))
+        ]
+    );
+    assert_eq!(c.state().taskbar.status, TaskbarStatus::Waiting);
+    c.windows_changed();
+    assert_eq!(
+        c.platform.taskbar_calls().len(),
+        2,
+        "same look is not sent again"
+    );
+    c.part_status(2, PartStatus::Working as isize);
+    assert_eq!(c.state().taskbar.status, TaskbarStatus::On);
+}
+
+#[test]
+fn wrong_part_version_is_reported() {
+    let mut c = taskbar_controller(26300, true);
+    c.part_status(0, PartStatus::WrongVersion as isize);
+    assert!(matches!(c.state().taskbar.status, TaskbarStatus::Failed(_)));
+}
+
+#[test]
+fn attach_failure_is_reported() {
+    let mut c = controller(taskbar_settings(true), vec![display("A", 0, true)]);
+    c.platform.build = 26300;
+    c.platform.attach = Err("Explorer is not running".into());
+    c.launch(Launch::Background, None);
+    assert_eq!(
+        c.state().taskbar.status,
+        TaskbarStatus::Failed("Explorer is not running".into())
+    );
+}
+
+#[test]
+fn untested_build_waits_for_consent() {
+    let mut c = taskbar_controller(26100, true);
+    assert!(c.platform.taskbar_calls().is_empty());
+    assert_eq!(c.state().taskbar.status, TaskbarStatus::Untested);
+    let mut t = c.settings().taskbar;
+    t.untested_ok = true;
+    c.request(Request::SetSettings(SettingsPatch {
+        taskbar: Some(t),
+        ..SettingsPatch::default()
+    }));
+    assert_eq!(c.platform.taskbar_calls().first(), Some(&&Call::Attach));
+}
+
+#[test]
+fn explorer_back_reattaches_and_reapplies() {
+    let mut c = taskbar_controller(26300, true);
+    c.platform.now.set(c.platform.now.get() + 120_000);
+    c.explorer_lost();
+    c.explorer_back();
+    let calls = c.platform.taskbar_calls();
+    assert_eq!(
+        calls[2..],
+        [
+            &Call::Attach,
+            &Call::Command(Command::from_appearance(CLEAR))
+        ]
+    );
+    assert!(c.settings().taskbar.explorer_part, "one loss is not enough");
+}
+
+#[test]
+fn two_quick_explorer_losses_turn_explorer_part_off() {
+    let mut c = taskbar_controller(26300, true);
+    c.explorer_lost();
+    c.explorer_back();
+    c.explorer_lost();
+    assert!(!c.settings().taskbar.explorer_part);
+    assert!(c.platform.calls.contains(&Call::Save));
+    assert!(matches!(
+        c.state().taskbar.status,
+        TaskbarStatus::TurnedOff(_)
+    ));
+    let n = c.platform.taskbar_calls().len();
+    c.explorer_back();
+    assert_eq!(c.platform.taskbar_calls().len(), n, "no new attach");
+}
+
+#[test]
+fn quit_resets_taskbar_first() {
+    let mut c = taskbar_controller(26300, true);
+    c.quit();
+    let first_after: Vec<&Call> = c
+        .platform
+        .calls
+        .iter()
+        .skip_while(|x| !matches!(x, Call::Command(cmd) if *cmd == Command::RESTORE))
+        .collect();
+    assert!(!first_after.is_empty(), "restore was sent");
+    assert!(
+        first_after.contains(&&Call::End(1)),
+        "and the wallpaper ended after it"
+    );
+}
+
+#[test]
+fn theme_change_reapplies_the_accent() {
+    let mut c = taskbar_controller(19045, false);
+    let n = c.platform.taskbar_calls().len();
+    c.windows_theme_changed();
+    assert_eq!(c.platform.taskbar_calls().len(), n + 1);
 }

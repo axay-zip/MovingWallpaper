@@ -55,6 +55,7 @@ fn state_with(problems: usize) -> State {
         problems: (0..problems as u64).map(|i| (i, "x".repeat(300))).collect(),
         thumbnails: BTreeMap::new(),
         still_note: None,
+        taskbar: protocol::TaskbarState::default(),
     }
 }
 

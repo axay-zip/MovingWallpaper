@@ -84,6 +84,13 @@ pub enum Method {
     NotHere,
 }
 
+/// Windows builds the Explorer part was checked on (design notes, section 16).
+pub const TESTED_BUILDS: &[u32] = &[26300];
+
+pub fn tested(build: u32) -> bool {
+    TESTED_BUILDS.contains(&build)
+}
+
 /// First Windows 11 build whose taskbar is drawn inside Explorer with XAML.
 pub const FIRST_XAML_TASKBAR_BUILD: u32 = 22621;
 

@@ -7,12 +7,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use engine::estimate::{Limits, Screen, Verdict};
+use engine::explorer::{Guard, GuardStep};
 use engine::fit::{Shape, nearest_shape};
 use engine::library::{Fit, Wallpaper};
 use engine::pause::{AppWindow, Area, Computer, Decision, Machine, Reason, Step, decide};
 use engine::settings::{Quality, Settings, Spread};
+use engine::taskbar::{
+    Appearance, Command, Look, Method, PartStatus, Special, appearance_for, combined, method_for,
+    situation, tested, usable,
+};
 use engine::{Display, plan_changes};
-use protocol::{ErrorCode, Inspection, Reply, Request, SettingsPatch, State, Usage};
+use protocol::{
+    ErrorCode, Inspection, Reply, Request, SettingsPatch, State, TaskbarState, TaskbarStatus, Usage,
+};
 
 /// Identifies one playback session for the platform.
 pub type Key = u64;
@@ -92,7 +99,23 @@ pub trait Platform {
     fn make_thumbnails(&mut self, library: &[Wallpaper]);
     /// The thumbnails made so far, by wallpaper id.
     fn thumbnails(&self) -> BTreeMap<u64, String>;
+
+    /// The Windows build, which decides how the taskbar look is applied.
+    fn windows_build(&self) -> u32;
+    /// Start, search or Task View, if one is in front.
+    fn front_special(&self) -> Option<Special>;
+    /// Accent method: the look of every taskbar, `None` for Windows' own.
+    fn taskbar_accent(&mut self, look: Option<Appearance>);
+    /// Explorer part: asks Windows to load it into the running Explorer.
+    fn explorer_attach(&mut self) -> Result<(), String>;
+    /// Explorer part: the look every taskbar should show.
+    fn taskbar_command(&mut self, c: Command);
 }
+
+const NEEDS_TWO_LOSSES: &str = "Explorer stopped twice soon after the app connected to it, \
+so the app stopped working inside Explorer. Turn it on again to retry.";
+const WRONG_VERSION: &str = "An older version of the app is still inside Explorer. \
+Restart Explorer or sign out and in again to use this version.";
 
 /// How the program was started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +199,14 @@ pub struct Controller<P: Platform> {
     optimizing: Option<u64>,
     /// Why the last still could not be set.
     still_note: Option<String>,
+    taskbar_status: TaskbarStatus,
+    /// The accent method has changed the taskbars.
+    accent_on: bool,
+    /// The Explorer part is loaded in the running Explorer.
+    attached: bool,
+    /// The last command sent to the Explorer part.
+    sent: Option<Command>,
+    explorer_guard: Guard,
 }
 
 impl<P: Platform> Controller<P> {
@@ -204,6 +235,11 @@ impl<P: Platform> Controller<P> {
             quitting: false,
             optimizing: None,
             still_note: None,
+            taskbar_status: TaskbarStatus::Off,
+            accent_on: false,
+            attached: false,
+            sent: None,
+            explorer_guard: Guard::new(),
         }
     }
 
@@ -345,6 +381,10 @@ impl<P: Platform> Controller<P> {
         if self.follow_windows_mode() {
             self.platform.make_thumbnails(&self.settings.library);
             self.refresh();
+        }
+        // Windows 10 redraws its taskbar with the new colours.
+        if self.accent_on {
+            self.update_taskbar(true);
         }
     }
 
@@ -587,13 +627,131 @@ impl<P: Platform> Controller<P> {
             }
         }
         self.arrange();
+        self.update_taskbar(false);
         let state = self.state();
         self.platform.push(&state);
+    }
+
+    /// Works out the taskbar look for what is open now and applies it.
+    fn update_taskbar(&mut self, force: bool) {
+        let t = self.settings.taskbar;
+        let build = self.platform.windows_build();
+        let method = method_for(build, t.explorer_part);
+        if !t.on {
+            self.reset_taskbar();
+            self.taskbar_status = TaskbarStatus::Off;
+            return;
+        }
+        let windows = self.platform.app_windows();
+        let front = self.platform.front_special();
+        let each: Vec<_> = self
+            .displays
+            .iter()
+            .map(|d| situation(d.work_area, &windows, front))
+            .collect();
+        let mut look = appearance_for(&t, &combined(&each));
+        look.look = usable(look.look, method);
+        match method {
+            Method::Accent => {
+                let wanted = (look.look != Look::Normal).then_some(look);
+                if wanted.is_some() || self.accent_on || force {
+                    self.platform.taskbar_accent(wanted);
+                }
+                self.accent_on = wanted.is_some();
+                self.taskbar_status = TaskbarStatus::On;
+            }
+            Method::NotHere => {
+                self.reset_taskbar();
+                if !matches!(self.taskbar_status, TaskbarStatus::TurnedOff(_)) {
+                    self.taskbar_status = TaskbarStatus::NeedsExplorerPart;
+                }
+            }
+            Method::ExplorerPart => {
+                if !tested(build) && !t.untested_ok {
+                    self.reset_taskbar();
+                    self.taskbar_status = TaskbarStatus::Untested;
+                    return;
+                }
+                if !self.attached {
+                    match self.platform.explorer_attach() {
+                        Ok(()) => {
+                            self.attached = true;
+                            self.sent = None;
+                            self.explorer_guard.attached(self.platform.now_ms());
+                            self.taskbar_status = TaskbarStatus::Waiting;
+                        }
+                        Err(e) => {
+                            self.taskbar_status = TaskbarStatus::Failed(e);
+                            return;
+                        }
+                    }
+                }
+                let c = Command::from_appearance(look);
+                if force || self.sent != Some(c) {
+                    self.platform.taskbar_command(c);
+                    self.sent = Some(c);
+                }
+            }
+        }
+    }
+
+    /// Puts Windows' own taskbar back, once.
+    fn reset_taskbar(&mut self) {
+        if self.accent_on {
+            self.platform.taskbar_accent(None);
+            self.accent_on = false;
+        }
+        if self.attached && self.sent.is_some_and(|c| c != Command::RESTORE) {
+            self.platform.taskbar_command(Command::RESTORE);
+            self.sent = Some(Command::RESTORE);
+        }
+    }
+
+    /// The Explorer part reported: how many taskbar parts show our look.
+    pub fn part_status(&mut self, changed: usize, status: isize) {
+        if !self.attached {
+            return;
+        }
+        self.taskbar_status = if status == PartStatus::WrongVersion as isize {
+            TaskbarStatus::Failed(WRONG_VERSION.into())
+        } else if !self.settings.taskbar.on || self.sent == Some(Command::RESTORE) {
+            TaskbarStatus::Off
+        } else if changed > 0 {
+            TaskbarStatus::On
+        } else {
+            TaskbarStatus::Waiting
+        };
+        let state = self.state();
+        self.platform.push(&state);
+    }
+
+    /// Explorer ended. The part in it is gone; two quick losses after
+    /// connecting turn the Explorer part off.
+    pub fn explorer_lost(&mut self) {
+        if !self.attached {
+            return;
+        }
+        self.attached = false;
+        self.sent = None;
+        let now = self.platform.now_ms();
+        if self.explorer_guard.explorer_lost(now) == GuardStep::TurnOff {
+            self.settings.taskbar.explorer_part = false;
+            self.platform.save(&self.settings);
+            self.taskbar_status = TaskbarStatus::TurnedOff(NEEDS_TWO_LOSSES.into());
+        }
+    }
+
+    /// Explorer is back: connect again if the look is on.
+    pub fn explorer_back(&mut self) {
+        self.refresh();
     }
 
     /// Which wallpaper each group of displays shows.
     fn groups(&self) -> Vec<(u64, Vec<String>)> {
         let mut groups: BTreeMap<u64, Vec<String>> = BTreeMap::new();
+        if !self.settings.wallpaper_on {
+            return Vec::new();
+        }
         if self.settings.spread == Spread::Span {
             let first = self
                 .displays
@@ -848,6 +1006,14 @@ impl<P: Platform> Controller<P> {
             problems: self.problems.clone(),
             thumbnails: self.platform.thumbnails(),
             still_note: self.still_note.clone(),
+            taskbar: TaskbarState {
+                method: method_for(
+                    self.platform.windows_build(),
+                    self.settings.taskbar.explorer_part,
+                ),
+                status: self.taskbar_status.clone(),
+                build: self.platform.windows_build(),
+            },
         }
     }
 
@@ -1056,6 +1222,23 @@ impl<P: Platform> Controller<P> {
         if let Some(v) = p.sound_display {
             s.sound_display = v;
         }
+        if let Some(v) = p.taskbar {
+            if v.explorer_part && !s.taskbar.explorer_part {
+                // Turned on again by the person: a fresh start for the guard.
+                self.explorer_guard = Guard::new();
+                if matches!(self.taskbar_status, TaskbarStatus::TurnedOff(_)) {
+                    self.taskbar_status = TaskbarStatus::Off;
+                }
+            }
+            s.taskbar = v;
+        }
+        if let Some(v) = p.wallpaper_on {
+            s.wallpaper_on = v;
+            if !v {
+                self.platform.restore_background();
+                self.stills.clear();
+            }
+        }
     }
 
     /// Stops everything, puts the person's own background back and ends.
@@ -1064,6 +1247,7 @@ impl<P: Platform> Controller<P> {
             return;
         }
         self.quitting = true;
+        self.reset_taskbar();
         for s in std::mem::take(&mut self.sessions) {
             self.platform.end(s.key);
         }

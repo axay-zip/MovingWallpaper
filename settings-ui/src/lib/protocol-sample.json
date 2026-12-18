@@ -124,6 +124,14 @@
       "welcome_done": false
     },
     "still_note": "Your background is a slideshow.",
+    "taskbar": {
+      "build": 26300,
+      "method": "explorer_part",
+      "status": {
+        "kind": "turned_off",
+        "reason": "Explorer stopped twice."
+      }
+    },
     "thumbnails": {
       "3": "thumbnails\\3.jpg"
     },
