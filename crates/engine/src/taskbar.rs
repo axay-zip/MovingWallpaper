@@ -122,6 +122,151 @@ pub fn usable(look: Look, method: Method) -> Look {
     }
 }
 
+/// COM class id of the Explorer part, which Windows creates inside Explorer.
+pub const EXPLORER_PART_CLSID: u128 = 0x3f6b_8a2e_5c4d_4e7f_9a1b_7d2c_6e8f_0a54;
+/// Registered window message carrying a `Command` to the taskbar's thread.
+pub const COMMAND_MESSAGE: &str = "MovingWallpaper.TaskbarCommand";
+/// Registered window message from the Explorer part back to the core:
+/// wParam = elements changed, lParam = a `PartStatus` number.
+pub const STATUS_MESSAGE: &str = "MovingWallpaper.TaskbarStatus";
+/// Names of the connection must start with this; Explorer keeps one per process.
+pub const ENDPOINT_PREFIX: &str = "VisualDiagConnection";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(isize)]
+pub enum PartStatus {
+    /// Running; wParam says how many elements show our look.
+    Working = 0,
+    /// The part in Explorer is from another version of the app.
+    WrongVersion = 1,
+}
+
+/// What the core tells the Explorer part when it connects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartInit {
+    pub version: String,
+    pub core_pid: u32,
+    /// The core's window, for status messages.
+    pub core_window: isize,
+}
+
+pub fn init_data(i: &PartInit) -> String {
+    format!("{};{};{}", i.version, i.core_pid, i.core_window)
+}
+
+pub fn parse_init(text: &str) -> Option<PartInit> {
+    let mut parts = text.split(';');
+    let version = parts.next().filter(|v| !v.is_empty())?.to_string();
+    let core_pid = parts.next()?.parse().ok()?;
+    let core_window = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(PartInit {
+        version,
+        core_pid,
+        core_window,
+    })
+}
+
+/// What the core asks the Explorer part to show on every taskbar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Command {
+    pub look: Look,
+    pub color: u32,
+    pub line: bool,
+}
+
+impl Command {
+    /// Windows' own taskbar.
+    pub const RESTORE: Command = Command {
+        look: Look::Normal,
+        color: 0,
+        line: true,
+    };
+
+    pub fn from_appearance(a: Appearance) -> Command {
+        Command {
+            look: a.look,
+            color: a.color,
+            line: a.line,
+        }
+    }
+}
+
+/// Marks our messages' wParam, so stray ones are ignored.
+const COMMAND_MAGIC: usize = 0x4D57_0000;
+
+/// Packs a command into a window message's wParam and lParam.
+pub fn encode(c: Command) -> (usize, isize) {
+    let look = match c.look {
+        Look::Normal => 0,
+        Look::Clear => 1,
+        Look::Opaque => 2,
+        Look::Acrylic => 3,
+        Look::Blur => 4,
+    };
+    let line = if c.line { 0x100 } else { 0 };
+    (COMMAND_MAGIC | line | look, c.color as i32 as isize)
+}
+
+pub fn decode(wparam: usize, lparam: isize) -> Option<Command> {
+    if wparam & 0xFFFF_0000 != COMMAND_MAGIC || wparam & 0xFE00 != 0 {
+        return None;
+    }
+    let look = match wparam & 0xFF {
+        0 => Look::Normal,
+        1 => Look::Clear,
+        2 => Look::Opaque,
+        3 => Look::Acrylic,
+        4 => Look::Blur,
+        _ => return None,
+    };
+    Some(Command {
+        look,
+        color: lparam as i32 as u32,
+        line: wparam & 0x100 != 0,
+    })
+}
+
+/// The two rectangles that draw the Windows 11 taskbar background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// "BackgroundFill": the bar.
+    Fill,
+    /// "BackgroundStroke": the thin line along the top.
+    Stroke,
+}
+
+impl Part {
+    pub fn from_name(name: &str) -> Option<Part> {
+        match name {
+            "BackgroundFill" => Some(Part::Fill),
+            "BackgroundStroke" => Some(Part::Stroke),
+            _ => None,
+        }
+    }
+}
+
+/// What to paint a part with; `None` from `paint_for` means Windows' own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paint {
+    /// 0xAARRGGBB.
+    Solid(u32),
+    /// Frosted, tinted with 0xAARRGGBB.
+    Acrylic(u32),
+}
+
+pub fn paint_for(part: Part, c: Command) -> Option<Paint> {
+    match (part, c.look) {
+        (_, Look::Normal) => None,
+        (Part::Stroke, _) => (!c.line).then_some(Paint::Solid(0)),
+        (Part::Fill, Look::Clear) => Some(Paint::Solid(c.color)),
+        (Part::Fill, Look::Opaque) => Some(Paint::Solid(c.color | 0xFF00_0000)),
+        (Part::Fill, Look::Acrylic | Look::Blur) => Some(Paint::Acrylic(c.color)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,6 +381,111 @@ mod tests {
         assert_eq!(usable(Look::Blur, Method::Accent), Look::Blur);
         assert_eq!(usable(Look::Clear, Method::ExplorerPart), Look::Clear);
         assert_eq!(usable(Look::Opaque, Method::NotHere), Look::Normal);
+    }
+
+    #[test]
+    fn command_round_trip() {
+        for look in [
+            Look::Normal,
+            Look::Clear,
+            Look::Opaque,
+            Look::Acrylic,
+            Look::Blur,
+        ] {
+            for line in [true, false] {
+                let c = Command {
+                    look,
+                    color: 0x80FF_0010,
+                    line,
+                };
+                let (w, l) = encode(c);
+                assert_eq!(decode(w, l), Some(c));
+            }
+        }
+    }
+
+    #[test]
+    fn stray_messages_are_ignored() {
+        assert_eq!(decode(0, 0), None);
+        assert_eq!(decode(1, 0), None);
+        let (w, l) = encode(Command::RESTORE);
+        assert_eq!(decode(w ^ 0x0100_0000, l), None, "wrong magic");
+        assert_eq!(decode((w & !0xff) | 0x7f, l), None, "unknown look");
+    }
+
+    #[test]
+    fn colour_keeps_all_bits() {
+        let (w, l) = encode(Command {
+            color: 0xFFFF_FFFF,
+            ..Command::RESTORE
+        });
+        assert_eq!(decode(w, l).unwrap().color, 0xFFFF_FFFF);
+    }
+
+    #[test]
+    fn parts_by_name() {
+        assert_eq!(Part::from_name("BackgroundFill"), Some(Part::Fill));
+        assert_eq!(Part::from_name("BackgroundStroke"), Some(Part::Stroke));
+        assert_eq!(Part::from_name("BackgroundElement"), None);
+    }
+
+    #[test]
+    fn paints() {
+        let c = |look, color, line| Command { look, color, line };
+        assert_eq!(paint_for(Part::Fill, Command::RESTORE), None);
+        assert_eq!(paint_for(Part::Stroke, Command::RESTORE), None);
+        assert_eq!(
+            paint_for(Part::Fill, c(Look::Clear, 0x2000_00FF, true)),
+            Some(Paint::Solid(0x2000_00FF))
+        );
+        assert_eq!(
+            paint_for(Part::Fill, c(Look::Opaque, 0x2000_00FF, true)),
+            Some(Paint::Solid(0xFF00_00FF)),
+            "opaque ignores transparency"
+        );
+        assert_eq!(
+            paint_for(Part::Fill, c(Look::Acrylic, 0x4011_2233, true)),
+            Some(Paint::Acrylic(0x4011_2233))
+        );
+        assert_eq!(
+            paint_for(Part::Fill, c(Look::Blur, 0x4011_2233, true)),
+            Some(Paint::Acrylic(0x4011_2233)),
+            "no plain blur inside Explorer"
+        );
+        assert_eq!(paint_for(Part::Stroke, c(Look::Clear, 0, true)), None);
+        assert_eq!(
+            paint_for(Part::Stroke, c(Look::Clear, 0, false)),
+            Some(Paint::Solid(0))
+        );
+        assert_eq!(
+            paint_for(Part::Stroke, c(Look::Normal, 0, false)),
+            None,
+            "normal is Windows' own, line included"
+        );
+    }
+
+    #[test]
+    fn init_round_trip() {
+        let i = PartInit {
+            version: "0.1.0".into(),
+            core_pid: 4242,
+            core_window: 0x1_0164,
+        };
+        assert_eq!(parse_init(&init_data(&i)), Some(i));
+    }
+
+    #[test]
+    fn bad_init_is_refused() {
+        for text in [
+            "",
+            ";1;2",
+            "0.1.0;x;2",
+            "0.1.0;1",
+            "0.1.0;1;2;3",
+            "0.1.0;1;y",
+        ] {
+            assert_eq!(parse_init(text), None, "{text:?}");
+        }
     }
 
     #[test]

@@ -739,6 +739,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "explorer-part"
+version = "0.1.0"
+dependencies = [
+ "engine",
+ "windows 0.101.0",
+ "windows-core 0.101.0",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
