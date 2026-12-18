@@ -122,3 +122,13 @@ display at 150%, on 2026-12-18:
 - [x] Install, upgrade while running, silent uninstall: nothing left running
       or starting with Windows, the own background as before.
 - [x] 20 pause cycles: the compositor's graphics memory stayed flat.
+
+On Windows 11 build 26300, development build, 2026-12-19:
+
+- [x] Taskbar look with the part inside Explorer: clear, frosted and solid
+      colour show; the line above the taskbar can be hidden.
+- [x] A maximised window switches to its own look.
+- [x] Explorer stopped with the look on: the app started it again after about
+      10 seconds and connected to the new Explorer.
+- [x] The app ended in Task Manager style: Windows' own taskbar back within a
+      second.
