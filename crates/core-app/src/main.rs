@@ -17,8 +17,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use controller::{Controller, Launch, Platform, Played};
 use crash_guard::{CrashGuard, Start};
+use engine::explorer::Watchdog;
 use engine::settings::{Loaded, Settings};
 use platform_windows::pipe::{Client, Incoming, Server, pipe_name};
+use platform_windows::shell::{self, ProcessWatch};
 use platform_windows::watcher::{self, Event, Watcher};
 use platform_windows::{AttachError, AttachRetry, DesktopLayer, SessionEvent};
 use protocol::{Reply, Request};
@@ -37,10 +39,15 @@ pub const WM_QUIT_APP: u32 = WM_APP + 14;
 pub const WM_LATER: u32 = WM_APP + 15;
 pub const WM_OPTIMIZE: u32 = WM_APP + 16;
 pub const WM_THUMBNAILS: u32 = WM_APP + 17;
+/// Explorer, which draws the taskbar and desktop, has ended.
+pub const WM_SHELL_LOST: u32 = WM_APP + 18;
 
 const TIMER_TICK: usize = 1;
 const TIMER_SYNC: usize = 2;
 const TIMER_ATTACH: usize = 3;
+/// Runs only while Explorer is missing.
+const TIMER_SHELL: usize = 4;
+const SHELL_CHECK_MS: u32 = 2000;
 /// How long surfaces are checked after a display change; Explorer may still
 /// move its windows then.
 const SYNC_CHECK_MS: u32 = 250;
@@ -71,6 +78,9 @@ struct App {
     sync_checks: u32,
     /// Window events that came while the app was busy, handled afterwards.
     later: Vec<Event>,
+    /// Tells the window when Explorer ends.
+    shell_watch: Option<ProcessWatch>,
+    watchdog: Watchdog,
 }
 
 thread_local! {
@@ -210,8 +220,11 @@ fn main() {
             attach,
             sync_checks: 0,
             later: Vec::new(),
+            shell_watch: None,
+            watchdog: Watchdog::new(),
         })
     });
+    with_app(|app| watch_shell(app, hwnd));
     if APP.with(|a| a.borrow().as_ref().is_some_and(|a| a.attach.is_some())) {
         schedule_attach(hwnd);
     }
@@ -229,7 +242,8 @@ fn main() {
 
     APP.with(|app| {
         if let Some(app) = app.borrow_mut().take() {
-            // The watcher goes before its window.
+            // The watchers go before their window.
+            drop(app.shell_watch);
             drop(app.watcher);
             app.guard.clean_exit();
         }
@@ -366,6 +380,44 @@ fn schedule_attach(hwnd: HWND) {
             SetTimer(Some(hwnd), TIMER_ATTACH, d.as_millis() as u32, None);
         },
         None => tracing::error!("the desktop could not be reached after several tries"),
+    }
+}
+
+/// Waits on the Explorer that owns the taskbar; its end posts `WM_SHELL_LOST`.
+fn watch_shell(app: &mut App, hwnd: HWND) {
+    if app.shell_watch.is_some() {
+        return;
+    }
+    let Some(pid) = shell::shell_pid() else {
+        return;
+    };
+    let window = hwnd.0 as isize;
+    match ProcessWatch::new(pid, move || unsafe {
+        let _ = PostMessageW(
+            Some(HWND(window as *mut _)),
+            WM_SHELL_LOST,
+            WPARAM(0),
+            LPARAM(0),
+        );
+    }) {
+        Ok(w) => app.shell_watch = Some(w),
+        Err(e) => tracing::warn!("cannot watch Explorer: {e}"),
+    }
+}
+
+/// While Explorer is missing: start it if Windows has not after a while.
+fn check_shell(app: &mut App, hwnd: HWND) {
+    let present = shell::shell_present();
+    let now = app.ctl.platform.now_ms();
+    if app.watchdog.shell(present, now) {
+        match shell::start_explorer() {
+            Ok(()) => tracing::warn!("Explorer did not come back by itself; started it"),
+            Err(e) => tracing::error!("Explorer did not come back and could not be started: {e}"),
+        }
+    }
+    if present {
+        let _ = unsafe { KillTimer(Some(hwnd), TIMER_SHELL) };
+        watch_shell(app, hwnd);
     }
 }
 
@@ -542,7 +594,18 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     });
     match message {
         m if m == taskbar_created && m != 0 => {
-            with_app(|app| reattach(app, hwnd));
+            with_app(|app| {
+                reattach(app, hwnd);
+                watch_shell(app, hwnd);
+            });
+        }
+        WM_SHELL_LOST => {
+            with_app(|app| {
+                tracing::info!("Explorer ended");
+                app.shell_watch = None;
+                check_shell(app, hwnd);
+            });
+            unsafe { SetTimer(Some(hwnd), TIMER_SHELL, SHELL_CHECK_MS, None) };
         }
         WM_SESSION => {
             with_app(session_message);
@@ -587,6 +650,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                         let _ = unsafe { KillTimer(Some(hwnd), TIMER_SYNC) };
                     }
                 });
+            }
+            TIMER_SHELL => {
+                with_app(|app| check_shell(app, hwnd));
             }
             TIMER_ATTACH => {
                 let _ = unsafe { KillTimer(Some(hwnd), TIMER_ATTACH) };

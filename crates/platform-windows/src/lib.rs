@@ -11,6 +11,7 @@ pub mod probe;
 pub mod render;
 mod screen;
 pub mod session;
+pub mod shell;
 mod slot;
 pub mod sound;
 pub mod source;
