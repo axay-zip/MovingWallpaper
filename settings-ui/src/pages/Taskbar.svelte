@@ -143,6 +143,9 @@
           </select>
         </label>
       {/each}
+      {#if newer}
+        <p class="note">On newer Windows 11, Start and search share one window: the Start look is used for both, or the search look if Start has none.</p>
+      {/if}
     </fieldset>
   {/if}
 

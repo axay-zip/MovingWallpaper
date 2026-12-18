@@ -135,6 +135,9 @@ pub fn usable(look: Look, method: Method) -> Look {
 pub enum Special {
     Start,
     Search,
+    /// Newer Windows 11 shows Start and search in the same window of the
+    /// same program, which cannot be told apart without reading its title.
+    StartOrSearch,
     TaskView,
 }
 
@@ -143,7 +146,8 @@ pub enum Special {
 pub fn special(program: &str, class: &str) -> Option<Special> {
     match (program, class) {
         ("startmenuexperiencehost.exe", _) => Some(Special::Start),
-        ("searchhost.exe" | "searchapp.exe", _) => Some(Special::Search),
+        ("searchhost.exe", _) => Some(Special::StartOrSearch),
+        ("searchapp.exe", _) => Some(Special::Search),
         ("explorer.exe", "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame") => {
             Some(Special::TaskView)
         }
@@ -159,8 +163,8 @@ pub fn situation(work: Area, windows: &[AppWindow], front: Option<Special>) -> S
         .filter(|w| !w.minimized && !w.cloaked && !w.transparent && !w.ours)
         .filter(|w| overlaps(w.area, work));
     let mut s = Situation {
-        start_open: front == Some(Special::Start),
-        search_open: front == Some(Special::Search),
+        start_open: matches!(front, Some(Special::Start | Special::StartOrSearch)),
+        search_open: matches!(front, Some(Special::Search | Special::StartOrSearch)),
         task_view_open: front == Some(Special::TaskView),
         ..Situation::default()
     };
@@ -589,7 +593,8 @@ mod tests {
         );
         assert_eq!(
             special("searchhost.exe", "Windows.UI.Core.CoreWindow"),
-            Some(Special::Search)
+            Some(Special::StartOrSearch),
+            "newer Windows 11 shows Start and search in one window"
         );
         assert_eq!(
             special("searchapp.exe", "Windows.UI.Core.CoreWindow"),
@@ -656,6 +661,31 @@ mod tests {
         assert!(situation(WORK, &[], Some(Special::Start)).start_open);
         assert!(situation(WORK, &[], Some(Special::Search)).search_open);
         assert!(situation(WORK, &[], Some(Special::TaskView)).task_view_open);
+    }
+
+    #[test]
+    fn shared_start_and_search_window_counts_as_both() {
+        let s = situation(WORK, &[], Some(Special::StartOrSearch));
+        assert!(s.start_open && s.search_open);
+        let mut t = TaskbarSettings {
+            on: true,
+            search_open: Some(Appearance::NORMAL),
+            ..TaskbarSettings::default()
+        };
+        assert_eq!(
+            appearance_for(&t, &s),
+            Appearance::NORMAL,
+            "search look when Start has none"
+        );
+        t.start_open = Some(Appearance {
+            look: Look::Opaque,
+            ..Appearance::NORMAL
+        });
+        assert_eq!(
+            appearance_for(&t, &s).look,
+            Look::Opaque,
+            "Start look first"
+        );
     }
 
     #[test]
