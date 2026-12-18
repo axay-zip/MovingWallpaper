@@ -6,6 +6,8 @@
 //! events, and `lost` says the core went away.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod window_size;
+
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::mpsc::RecvTimeoutError;
@@ -83,13 +85,54 @@ fn windows_is_dark() -> bool {
     read.is_ok() && value == 0
 }
 
+/// Windows' text size (Settings > Accessibility > Text size), 1 for 100%.
+fn text_scale() -> f64 {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::w;
+    let mut value = 100u32;
+    let mut size = size_of::<u32>() as u32;
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Accessibility"),
+            w!("TextScaleFactor"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut value as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    if read.is_ok() && (100..=225).contains(&value) {
+        f64::from(value) / 100.0
+    } else {
+        1.0
+    }
+}
+
+/// The window's size in scaled pixels: the welcome page fits the main
+/// display's work area; the other pages get the usual size.
+fn window_size(app: &tauri::App, page: &str) -> (f64, f64) {
+    if page != "welcome" {
+        return (960.0, 640.0);
+    }
+    let Ok(Some(monitor)) = app.primary_monitor() else {
+        return window_size::welcome_size(1920.0, 1032.0);
+    };
+    let work = monitor
+        .work_area()
+        .size
+        .to_logical::<f64>(monitor.scale_factor());
+    window_size::welcome_size(work.width, work.height)
+}
+
 /// What the page reads before it starts, as a script. JSON keeps any text
 /// in the name from being taken for code.
-fn boot_script(name: &str, dark: bool, page: &str) -> String {
+fn boot_script(name: &str, dark: bool, page: &str, text_scale: f64) -> String {
     let boot = serde_json::json!({
         "name": name,
         "theme": if dark { "dark" } else { "light" },
         "page": page,
+        "textScale": text_scale,
     });
     format!("window.__BOOT__ = Object.freeze({boot});")
 }
@@ -237,10 +280,23 @@ fn main() {
     // The identifier names the window's data folder; it lives in branding.toml.
     context.config_mut().identifier = format!("{identifier}.settings");
 
+    let welcome = page == "welcome";
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(link)
         .invoke_handler(tauri::generate_handler![bridge])
+        .on_window_event(move |window, event| {
+            // Closing the welcome window counts as keeping the wallpaper.
+            if welcome && let tauri::WindowEvent::CloseRequested { .. } = event {
+                let app = window.app_handle();
+                let link = app.state::<Link>();
+                if let Some(client) = link.connected(app)
+                    && let Some(client) = client.as_ref()
+                {
+                    let _ = client.request(Request::FinishWelcome, CONNECT);
+                }
+            }
+        })
         .setup(move |app| {
             let handle = app.handle().clone();
             // The theme is known before the window exists, so it never
@@ -255,17 +311,19 @@ fn main() {
                 })
                 .unwrap_or(Theme::System);
             let dark = is_dark(theme, windows_is_dark());
+            let (width, height) = window_size(app, &page);
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title(&name)
-                .inner_size(960.0, 640.0)
-                .min_inner_size(640.0, 440.0)
+                .inner_size(width, height)
+                .min_inner_size(width.min(640.0), height.min(440.0))
+                .center()
                 .background_color(if dark { DARK } else { LIGHT })
                 .theme(Some(if dark {
                     tauri::Theme::Dark
                 } else {
                     tauri::Theme::Light
                 }))
-                .initialization_script(boot_script(&name, dark, &page))
+                .initialization_script(boot_script(&name, dark, &page, text_scale()))
                 .visible(false)
                 .on_page_load(|window, load| {
                     if load.event() == PageLoadEvent::Finished {
@@ -306,7 +364,7 @@ mod tests {
 
     #[test]
     fn the_boot_script_cannot_be_broken_by_the_name() {
-        let script = boot_script("A\"; alert(1); \"</script>", true, "library");
+        let script = boot_script("A\"; alert(1); \"</script>", true, "library", 1.5);
         let json = script
             .strip_prefix("window.__BOOT__ = Object.freeze(")
             .and_then(|s| s.strip_suffix(");"))
@@ -314,6 +372,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(json).unwrap();
         assert_eq!(value["name"], "A\"; alert(1); \"</script>");
         assert_eq!(value["theme"], "dark");
+        assert_eq!(value["textScale"], 1.5);
     }
 
     #[test]

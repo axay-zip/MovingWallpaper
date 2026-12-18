@@ -5,6 +5,7 @@
   import Library from './pages/Library.svelte'
   import Performance from './pages/Performance.svelte'
   import Settings from './pages/Settings.svelte'
+  import Welcome from './pages/Welcome.svelte'
   import type { State } from './lib/protocol'
   import { applyLook, resolveTheme, systemIsDark } from './lib/theme'
 
@@ -32,10 +33,10 @@
     ['performance', 'Performance'],
     ['settings', 'Settings'],
   ] as const
-  type Page = (typeof pages)[number][0]
-  const known = (p: string): p is Page => pages.some(([id]) => id === p)
-  // The welcome page comes with its own task; until then it opens the library.
+  type Page = (typeof pages)[number][0] | 'welcome'
+  const known = (p: string): p is Page => p === 'welcome' || pages.some(([id]) => id === p)
   let page = $state<Page>(known(start.page) ? start.page : 'library')
+  const textScale = untrack(() => boot.textScale ?? 1)
 
   // Before anything is drawn, so the window never flashes the wrong colours.
   applyLook(start.theme)
@@ -106,7 +107,7 @@
 <div class="app">
   <header class="bar">
     <h1>{boot.name}</h1>
-    {#if status === 'ready'}
+    {#if status === 'ready' && page !== 'welcome'}
       <nav aria-label="Pages">
         {#each pages as [id, label] (id)}
           <button type="button" aria-current={page === id ? 'page' : undefined} onclick={() => (page = id)}>{label}</button>
@@ -130,7 +131,9 @@
     {:else if status === 'connecting'}
       <p class="quiet" aria-live="polite">Connecting…</p>
     {:else if core}
-      {#if page === 'library'}
+      {#if page === 'welcome'}
+        <Welcome {bridge} {core} {host} {textScale} onstate={(s) => (core = s)} onlibrary={() => (page = 'library')} />
+      {:else if page === 'library'}
         <Library {bridge} {core} fileUrl={host.fileUrl} pickFiles={host.pickFiles} {dragging} />
       {:else if page === 'displays'}
         <Displays {bridge} {core} onstate={(s) => (core = s)} />
@@ -142,7 +145,7 @@
     {/if}
   </main>
 
-  {#if status === 'ready' && core}
+  {#if status === 'ready' && core && page !== 'welcome'}
     <footer class="status">
       <span class="state">
         {#if paused === 'you'}Paused{:else if paused === 'rules'}Paused for now{:else}Playing{/if}

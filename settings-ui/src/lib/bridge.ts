@@ -18,6 +18,10 @@ export interface Host {
   pickFiles(): Promise<string[] | null>
   /** Hears files dragged over (`over`) and dropped (`paths`). */
   onDrop(f: (e: { paths: string[] } | { over: boolean }) => void): () => void
+  /** Closes the window. */
+  closeWindow(): Promise<void>
+  /** Hears the person close the window; the window closes after `f`. */
+  onClose(f: () => Promise<void> | void): () => void
 }
 
 /** The core cannot be reached: it is not running, or it has just quit. */
@@ -32,6 +36,8 @@ export interface Boot {
   name: string
   theme: 'light' | 'dark'
   page: string
+  /** Windows' text size, 1 for 100%. */
+  textScale?: number
 }
 
 /** The bridge of the real window: one Tauri command and two events. */
@@ -70,7 +76,12 @@ export async function tauriHost(): Promise<Host> {
   const { convertFileSrc } = await import('@tauri-apps/api/core')
   const { open } = await import('@tauri-apps/plugin-dialog')
   const { getCurrentWebview } = await import('@tauri-apps/api/webview')
+  const { getCurrentWindow } = await import('@tauri-apps/api/window')
   return {
+    closeWindow: () => getCurrentWindow().close(),
+    // Closing by the window's own button is handled by the window program,
+    // which tells the core before the window goes.
+    onClose: () => () => {},
     fileUrl: (path) => convertFileSrc(path),
     async pickFiles() {
       const picked = await open({

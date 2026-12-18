@@ -147,11 +147,27 @@ export function mockBridge({
 export interface MockHost extends Host {
   /** Files dropped on the window. */
   drop(paths: string[]): void
+  /** The person closes the window. */
+  close(): void
+  /** The page closed the window itself. */
+  closed: boolean
 }
 
 export function mockHost(picked: string[] | null = null): MockHost {
   const listeners = new Set<(e: { paths: string[] } | { over: boolean }) => void>()
+  const closing = new Set<() => Promise<void> | void>()
   return {
+    closed: false,
+    async closeWindow() {
+      this.closed = true
+    },
+    onClose(f) {
+      closing.add(f)
+      return () => closing.delete(f)
+    },
+    close() {
+      closing.forEach((f) => void f())
+    },
     fileUrl: (path) => `file:${path}`,
     pickFiles: async () => picked,
     onDrop(f) {

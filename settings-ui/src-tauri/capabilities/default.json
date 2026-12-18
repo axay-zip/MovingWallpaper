@@ -1,12 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The least the settings window needs: its one command, events from the core, and the file dialog for adding wallpapers.",
-  "windows": ["main"],
+  "description": "The least the settings window needs: its one command, events from the core, the file dialog for adding wallpapers, and closing itself after the welcome page.",
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "allow-bridge",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
-    "dialog:allow-open"
+    "dialog:allow-open",
+    "core:window:allow-close"
   ]
 }

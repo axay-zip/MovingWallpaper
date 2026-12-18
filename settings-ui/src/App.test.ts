@@ -148,3 +148,20 @@ describe('App pages', () => {
     expect(document.documentElement.dataset.theme).toBe('dark')
   })
 })
+
+describe('App welcome', () => {
+  it('shows the welcome page alone, then the library', async () => {
+    const bridge = mockBridge({ reachable: true })
+    app = mount(App, {
+      target: document.body,
+      props: { bridge, host: mockHost(), boot: { name: 'Test App', theme: 'light', page: 'welcome', textScale: 1 } },
+    })
+    await settle()
+    expect(document.body.textContent).toContain('Your wallpaper is live')
+    expect(document.querySelector('nav')).toBeNull()
+    ;[...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Choose another')!.click()
+    await settle()
+    expect(document.querySelector('h2')?.textContent).toBe('Library')
+    expect(document.querySelector('nav')).not.toBeNull()
+  })
+})
