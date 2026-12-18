@@ -49,31 +49,10 @@ $env:MW_CONFIG_DIR = "$PWD\test-settings"
 
 Quitting puts your own background back.
 
-## By hand, before a release
+## By hand
 
-Each with the settings window closed unless it says otherwise.
-
-- [ ] First opening: the welcome page shows the live wallpaper (dawn in light
-      mode, dusk in dark mode), Keep this wallpaper closes it, closing it any
-      other way does the same.
-- [ ] Two minutes of playback, including several loops: smooth, no jump at the
-      loop.
-- [ ] Pause and resume from the tray; with part of the desktop visible, the
-      still background shows after 10 seconds.
-- [ ] A full-screen app pauses the wallpaper; closing it resumes.
-- [ ] Lock and unlock; sleep and wake: it plays again within a second or two.
-- [ ] Restart Explorer: the wallpaper comes back by itself.
-- [ ] Several displays, with different scaling: each shows its own wallpaper;
-      the same on all; one picture across all.
-- [ ] Plug and unplug a display while it plays.
-- [ ] A video Windows has no codec for: the tile says so, nothing crashes.
-- [ ] Sound from one display, in step with the picture over several loops.
-- [ ] Switch Windows between light and dark: a default wallpaper follows.
-- [ ] Both themes of the settings window, with keyboard only, and with Windows
-      set to reduce motion.
-- [ ] Install, upgrade while it runs, uninstall: your own background returns,
-      and no process or start-up entry is left.
-- [ ] Quit: your own background returns.
+The tests that need a person or other hardware, and which have been run, are
+in `manualtests.md`.
 
 ## Measuring
 
