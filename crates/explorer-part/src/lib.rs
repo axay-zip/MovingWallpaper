@@ -74,6 +74,31 @@ thread_local! {
     static WALKED: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Opt-in log for finding problems: written only when a file named
+/// `explorer-part.log` already exists next to this DLL.
+fn log(line: &str) {
+    static PATH: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    let path = PATH.get_or_init(|| {
+        let module = this_module()?;
+        let mut buffer = [0u16; 1024];
+        let n = unsafe {
+            windows::Win32::System::LibraryLoader::GetModuleFileNameW(
+                Some(windows::Win32::Foundation::HMODULE(module.0)),
+                &mut buffer,
+            )
+        } as usize;
+        let dll = std::path::PathBuf::from(String::from_utf16_lossy(buffer.get(..n)?));
+        let log = dll.with_file_name("explorer-part.log");
+        log.is_file().then_some(log)
+    });
+    if let Some(path) = path
+        && let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(path)
+    {
+        use std::io::Write;
+        let _ = writeln!(f, "[{}] {line}", tid());
+    }
+}
+
 fn registered(cell: &'static OnceLock<u32>, name: &str) -> u32 {
     *cell.get_or_init(|| unsafe { RegisterWindowMessageW(&windows_core::HSTRING::from(name)) })
 }
@@ -180,9 +205,11 @@ fn hook_taskbars() {
         if thread == 0 || hooked.contains(&thread) {
             continue;
         }
-        if unsafe { SetWindowsHookExW(WH_GETMESSAGE, Some(hook_proc), Some(module), thread) }
-            .is_ok()
-        {
+        let hooked_now =
+            unsafe { SetWindowsHookExW(WH_GETMESSAGE, Some(hook_proc), Some(module), thread) }
+                .is_ok();
+        log(&format!("hook on taskbar thread {thread}: {hooked_now}"));
+        if hooked_now {
             hooked.push(thread);
         }
     }
@@ -206,14 +233,23 @@ fn on_command(c: Command) {
     if let Ok(mut l) = LAST.lock() {
         *l = c;
     }
-    if !WALKED.get()
-        && let Some(content) = winrt::window_content()
-    {
-        walk_from(content);
+    if !WALKED.get() {
+        let content = winrt::window_content();
+        log(&format!(
+            "command {c:?}: window content found: {}",
+            content.is_some()
+        ));
+        if let Some(content) = content {
+            walk_from(content);
+        }
     }
     let steps = BARS.with(|b| b.try_borrow().map(|b| b.plan(c)).unwrap_or_default());
+    let planned = steps.len();
     run(steps);
     let changed = BARS.with(|b| b.try_borrow().map(|b| b.changed()).unwrap_or(0));
+    log(&format!(
+        "command {c:?}: {planned} steps, {changed} changed"
+    ));
     report(changed, PartStatus::Working);
 }
 
@@ -223,6 +259,7 @@ fn walk_from(from: IDependencyObject) {
     let Some(diag) = site() else { return };
     let root = tree.root(from);
     let found = tree.find(root, Part::from_name);
+    log(&format!("walk: {} parts found", found.len()));
     if found.is_empty() {
         return;
     }
@@ -237,6 +274,11 @@ fn walk_from(from: IDependencyObject) {
             }
         });
     }
+}
+
+fn report_changed() {
+    let changed = BARS.with(|b| b.try_borrow().map(|b| b.changed()).unwrap_or(0));
+    report(changed, PartStatus::Working);
 }
 
 fn with_painter<T>(f: impl FnOnce(&Painter) -> T) -> Option<T> {
@@ -260,6 +302,7 @@ fn run(steps: Vec<Step<IDependencyObject, Original>>) {
                 paint,
                 original,
             } => {
+                log(&format!("paint {handle:#x} {paint:?}"));
                 let original = match original {
                     Some(o) => Some(o),
                     None => with_painter(|p| p.read(&element)).flatten(),
@@ -296,6 +339,12 @@ fn on_tree_change(element: &VisualElement, mutation: i32) {
     if !is_taskbar_thread() {
         return;
     }
+    if mutation == MUTATION_ADD && !WALKED.get() {
+        log(&format!(
+            "tree add on taskbar thread: {}",
+            text(element.name)
+        ));
+    }
     match mutation {
         MUTATION_REMOVE => BARS.with(|b| {
             if let Ok(mut b) = b.try_borrow_mut() {
@@ -323,14 +372,18 @@ fn on_tree_change(element: &VisualElement, mutation: i32) {
                                 .and_then(|b| b.plan_one(element.handle, last()))
                         });
                         run(step.into_iter().collect());
+                        report_changed();
                     }
                 }
                 None if !WALKED.get() => {
                     // The first sign of this taskbar's tree: find its background now.
                     walk_from(object);
-                    let steps =
-                        BARS.with(|b| b.try_borrow().map(|b| b.plan(last())).unwrap_or_default());
-                    run(steps);
+                    if WALKED.get() {
+                        let steps = BARS
+                            .with(|b| b.try_borrow().map(|b| b.plan(last())).unwrap_or_default());
+                        run(steps);
+                        report_changed();
+                    }
                 }
                 None => {}
             }
@@ -402,7 +455,9 @@ impl IObjectWithSite_Impl for Tap_Impl {
             return Ok(());
         };
         let diag: IXamlDiagnostics = site.cast()?;
-        let Some(init) = xamlom::initialization_data(&diag).and_then(|d| parse_init(&d)) else {
+        let data = xamlom::initialization_data(&diag);
+        log(&format!("SetSite: init {data:?}"));
+        let Some(init) = data.and_then(|d| parse_init(&d)) else {
             return Ok(());
         };
         let pid = init.core_pid;
@@ -424,6 +479,7 @@ impl IObjectWithSite_Impl for Tap_Impl {
             advise(&diag, self.to_interface());
         }
         hook_taskbars();
+        report(0, PartStatus::Ready);
         Ok(())
     }
 

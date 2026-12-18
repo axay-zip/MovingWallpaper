@@ -207,6 +207,8 @@ pub enum PartStatus {
     Working = 0,
     /// The part in Explorer is from another version of the app.
     WrongVersion = 1,
+    /// The part's hook is in place: commands reach it from now on.
+    Ready = 2,
 }
 
 /// What the core tells the Explorer part when it connects.

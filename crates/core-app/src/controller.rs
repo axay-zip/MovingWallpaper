@@ -110,6 +110,8 @@ pub trait Platform {
     fn explorer_attach(&mut self) -> Result<(), String>;
     /// Explorer part: the look every taskbar should show.
     fn taskbar_command(&mut self, c: Command);
+    /// Makes the taskbar change once, so the Explorer part can find it.
+    fn nudge_taskbar(&mut self);
 }
 
 const NEEDS_TWO_LOSSES: &str = "Explorer stopped twice soon after the app connected to it, \
@@ -207,6 +209,10 @@ pub struct Controller<P: Platform> {
     /// The last command sent to the Explorer part.
     sent: Option<Command>,
     explorer_guard: Guard,
+    /// The taskbar was nudged for the current connection.
+    nudged: bool,
+    /// The Explorer part has shown the look since connecting.
+    shown: bool,
 }
 
 impl<P: Platform> Controller<P> {
@@ -240,6 +246,8 @@ impl<P: Platform> Controller<P> {
             attached: false,
             sent: None,
             explorer_guard: Guard::new(),
+            nudged: false,
+            shown: false,
         }
     }
 
@@ -677,6 +685,8 @@ impl<P: Platform> Controller<P> {
                         Ok(()) => {
                             self.attached = true;
                             self.sent = None;
+                            self.nudged = false;
+                            self.shown = false;
                             self.explorer_guard.attached(self.platform.now_ms());
                             self.taskbar_status = TaskbarStatus::Waiting;
                         }
@@ -711,6 +721,15 @@ impl<P: Platform> Controller<P> {
     pub fn part_status(&mut self, changed: usize, status: isize) {
         if !self.attached {
             return;
+        }
+        self.shown |= changed > 0;
+        if status == PartStatus::Ready as isize {
+            // Commands sent before its hook was in place were lost.
+            self.update_taskbar(true);
+        }
+        if !self.shown && !self.nudged && self.settings.taskbar.on {
+            self.nudged = true;
+            self.platform.nudge_taskbar();
         }
         self.taskbar_status = if status == PartStatus::WrongVersion as isize {
             TaskbarStatus::Failed(WRONG_VERSION.into())

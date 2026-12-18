@@ -28,6 +28,7 @@ enum Call {
     Accent(Option<Appearance>),
     Attach,
     Command(Command),
+    Nudge,
 }
 
 struct Fake {
@@ -83,7 +84,12 @@ impl Fake {
     fn taskbar_calls(&self) -> Vec<&Call> {
         self.calls
             .iter()
-            .filter(|c| matches!(c, Call::Accent(_) | Call::Attach | Call::Command(_)))
+            .filter(|c| {
+                matches!(
+                    c,
+                    Call::Accent(_) | Call::Attach | Call::Command(_) | Call::Nudge
+                )
+            })
             .collect()
     }
 
@@ -247,6 +253,9 @@ impl Platform for Fake {
     }
     fn taskbar_command(&mut self, c: Command) {
         self.calls.push(Call::Command(c));
+    }
+    fn nudge_taskbar(&mut self) {
+        self.calls.push(Call::Nudge);
     }
 }
 
@@ -1482,4 +1491,51 @@ fn theme_change_reapplies_the_accent() {
     let n = c.platform.taskbar_calls().len();
     c.windows_theme_changed();
     assert_eq!(c.platform.taskbar_calls().len(), n + 1);
+}
+
+#[test]
+fn ready_part_gets_the_look_again_and_a_nudge() {
+    let mut c = taskbar_controller(26300, true);
+    let look = Call::Command(Command::from_appearance(CLEAR));
+    c.part_status(0, PartStatus::Ready as isize);
+    let calls = c.platform.taskbar_calls();
+    assert_eq!(
+        calls[2..],
+        [&look, &Call::Nudge],
+        "command sent again, then the nudge"
+    );
+    assert_eq!(c.state().taskbar.status, TaskbarStatus::Waiting);
+}
+
+#[test]
+fn nudge_once_per_connection() {
+    let mut c = taskbar_controller(26300, true);
+    c.part_status(0, PartStatus::Ready as isize);
+    c.part_status(0, PartStatus::Working as isize);
+    c.part_status(0, PartStatus::Ready as isize);
+    let nudges = c
+        .platform
+        .taskbar_calls()
+        .iter()
+        .filter(|x| ***x == Call::Nudge)
+        .count();
+    assert_eq!(nudges, 1);
+    c.explorer_lost();
+    c.explorer_back();
+    c.part_status(0, PartStatus::Ready as isize);
+    let nudges = c
+        .platform
+        .taskbar_calls()
+        .iter()
+        .filter(|x| ***x == Call::Nudge)
+        .count();
+    assert_eq!(nudges, 2, "a new Explorer gets its own nudge");
+}
+
+#[test]
+fn no_nudge_once_the_look_shows() {
+    let mut c = taskbar_controller(26300, true);
+    c.part_status(2, PartStatus::Working as isize);
+    c.part_status(0, PartStatus::Ready as isize);
+    assert!(!c.platform.taskbar_calls().contains(&&Call::Nudge));
 }

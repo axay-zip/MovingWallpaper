@@ -243,6 +243,30 @@ pub fn send_command(c: Command) {
     }
 }
 
+/// Adds a taskbar button for our hidden window and takes it away again, with
+/// Windows' documented taskbar list. The taskbar's tree changes, which lets
+/// the Explorer part find it (design notes, section 16).
+pub fn nudge(hwnd: isize) -> windows::core::Result<()> {
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
+    // The window thread may not have COM yet; balance only our own start.
+    let started = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+    let result = (|| unsafe {
+        let list: ITaskbarList = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
+        let window = HWND(hwnd as *mut c_void);
+        list.HrInit()?;
+        list.AddTab(window)?;
+        list.DeleteTab(window)
+    })();
+    if started {
+        unsafe { CoUninitialize() };
+    }
+    result
+}
+
 /// The message the Explorer part reports with.
 pub fn status_message() -> u32 {
     unsafe { RegisterWindowMessageW(&HSTRING::from(engine::taskbar::STATUS_MESSAGE)) }
@@ -279,6 +303,32 @@ mod tests {
             accent_policy(&look(Look::Acrylic, 0x10FF_FFFF)),
             Some((4, 0x10FF_FFFF))
         );
+    }
+
+    #[test]
+    #[ignore = "adds and removes a taskbar button for a moment"]
+    fn nudge_works_without_com_set_up() {
+        // Any top-level window of this process will do; make one.
+        let class = w!("STATIC");
+        let window = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                class,
+                w!("nudge test"),
+                WS_OVERLAPPED,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        nudge(window.0 as isize).unwrap();
+        unsafe { DestroyWindow(window).unwrap() };
     }
 
     #[test]
