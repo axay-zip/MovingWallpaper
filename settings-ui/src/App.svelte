@@ -5,6 +5,7 @@
   import Library from './pages/Library.svelte'
   import Performance from './pages/Performance.svelte'
   import Settings from './pages/Settings.svelte'
+  import Taskbar from './pages/Taskbar.svelte'
   import Welcome from './pages/Welcome.svelte'
   import type { State } from './lib/protocol'
   import { applyLook, resolveTheme, systemIsDark } from './lib/theme'
@@ -31,6 +32,7 @@
     ['library', 'Library'],
     ['displays', 'Displays'],
     ['performance', 'Performance'],
+    ['taskbar', 'Taskbar'],
     ['settings', 'Settings'],
   ] as const
   type Page = (typeof pages)[number][0] | 'welcome'
@@ -134,11 +136,13 @@
       {#if page === 'welcome'}
         <Welcome {bridge} {core} {host} {textScale} onstate={(s) => (core = s)} onlibrary={() => (page = 'library')} />
       {:else if page === 'library'}
-        <Library {bridge} {core} fileUrl={host.fileUrl} pickFiles={host.pickFiles} {dragging} />
+        <Library {bridge} {core} fileUrl={host.fileUrl} pickFiles={host.pickFiles} {dragging} onstate={(s) => (core = s)} />
       {:else if page === 'displays'}
         <Displays {bridge} {core} onstate={(s) => (core = s)} />
       {:else if page === 'performance'}
         <Performance {bridge} {core} onstate={(s) => (core = s)} />
+      {:else if page === 'taskbar'}
+        <Taskbar {bridge} {core} onstate={(s) => (core = s)} />
       {:else}
         <Settings {bridge} {core} onstate={(s) => (core = s)} />
       {/if}

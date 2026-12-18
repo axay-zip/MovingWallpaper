@@ -29,6 +29,16 @@ const button = (name: string) =>
   [...document.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith(name))
 
 describe('Library', () => {
+  it('wallpaper_switch_sends_patch', async () => {
+    const bridge = library()
+    const label = [...document.querySelectorAll('label')].find((l) => l.textContent?.includes('Moving wallpaper'))
+    const input = label!.querySelector('input') as HTMLInputElement
+    expect(input.checked).toBe(true)
+    input.click()
+    await settle()
+    expect(bridge.requests).toContainEqual({ type: 'set_settings', data: { wallpaper_on: false } })
+  })
+
   it('empty_library_invites_adding', () => {
     const state = mockState()
     state.settings.library = []

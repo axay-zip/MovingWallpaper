@@ -4,6 +4,7 @@
   import Tile from '../components/Tile.svelte'
   import type { Bridge } from '../lib/bridge'
   import type { State } from '../lib/protocol'
+  import { sendPatch } from '../lib/settings'
 
   let {
     bridge,
@@ -11,6 +12,7 @@
     fileUrl,
     pickFiles,
     dragging = false,
+    onstate,
   }: {
     bridge: Bridge
     core: State
@@ -20,7 +22,17 @@
     pickFiles: () => Promise<string[] | null>
     /** Files are being dragged over the window. */
     dragging?: boolean
+    onstate?: (s: State) => void
   } = $props()
+
+  let switchProblem = $state('')
+
+  async function setWallpaperOn(on: boolean) {
+    switchProblem = ''
+    const result = await sendPatch(bridge, { wallpaper_on: on })
+    if ('state' in result) onstate?.(result.state)
+    else switchProblem = result.error
+  }
 
   let selectedId = $state<number | null>(null)
 
@@ -47,10 +59,19 @@
   <section class="shelf" aria-labelledby="library-title">
     <div class="head">
       <h2 id="library-title">Library</h2>
+      <label class="switch">
+        <input type="checkbox" checked={core.settings.wallpaper_on} onchange={(e) => setWallpaperOn(e.currentTarget.checked)} />
+        <span>Moving wallpaper</span>
+      </label>
       {#if library.length > 0}
         <button type="button" onclick={add}><Plus size={16} aria-hidden="true" />Add videos or GIFs</button>
       {/if}
     </div>
+
+    {#if switchProblem}<p class="problem" role="alert">{switchProblem}</p>{/if}
+    {#if !core.settings.wallpaper_on}
+      <p class="quiet">The moving wallpaper is off; your own background shows. The taskbar look can stay on.</p>
+    {/if}
 
     {#if library.length === 0}
       <div class="empty">
@@ -113,6 +134,14 @@
     justify-content: space-between;
     gap: 12px;
     margin-bottom: 16px;
+  }
+
+  .switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: auto;
+    margin-left: 16px;
   }
 
   h2 {

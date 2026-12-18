@@ -64,6 +64,7 @@ export function mockState(): State {
     problems: {},
     thumbnails: {},
     still_note: null,
+    taskbar: { method: 'accent', status: { kind: 'failed', reason: 'An example reason.' }, build: 19045 },
   }
 }
 

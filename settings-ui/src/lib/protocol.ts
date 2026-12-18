@@ -111,6 +111,26 @@ export interface State {
   thumbnails: Record<string, string>
   /** Why the still background could not be set, if it could not. */
   still_note: string | null
+  taskbar: TaskbarState
+}
+
+/** How the taskbar look is applied on this Windows. */
+export type Method = 'accent' | 'explorer_part' | 'not_here'
+
+export type TaskbarStatus =
+  | { kind: 'off' }
+  | { kind: 'waiting' }
+  | { kind: 'on' }
+  | { kind: 'needs_explorer_part' }
+  | { kind: 'untested' }
+  | { kind: 'turned_off'; reason: string }
+  | { kind: 'failed'; reason: string }
+
+export interface TaskbarState {
+  method: Method
+  status: TaskbarStatus
+  /** Windows build number. */
+  build: number
 }
 
 export interface Media {
