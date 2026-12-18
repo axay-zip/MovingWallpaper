@@ -3,8 +3,8 @@
 A light Windows app that plays a video or GIF as your desktop wallpaper, behind
 the icons, and gets out of the way when you work.
 
-It is still being built. There is no installer yet; you can build and run it
-from source.
+It is still being built and has no release yet. You can build it, and its
+installer, from source.
 
 ## What it does
 
@@ -25,6 +25,8 @@ from source.
 - Optional sound from one display, kept in step with the picture.
 - A settings window in light or dark, which starts only when you open it and
   costs nothing once closed.
+- Comes with its own wallpaper of drifting hills: dawn when Windows is in light
+  mode, dusk in dark mode.
 
 ## Requirements
 
@@ -39,17 +41,21 @@ To build it:
 ## Build and run
 
 ```powershell
+cargo build --release -p core-app -p make-defaults
+.\target\release\make-defaults.exe target\release\defaults
 cd settings-ui
 npm ci
 npx tauri build --no-bundle
 cd ..
-cargo build --release -p core-app
 .\target\release\core-app.exe
 ```
 
-The first run applies a default wallpaper if one is installed beside the
-program in `defaults\`. Open the app again, or use its tray icon, to show the
-settings window.
+`make-defaults` draws the default wallpapers, which takes several minutes. The
+first run applies one and shows a welcome page. Open the app again, or use its
+tray icon, to show the settings window.
+
+To build the installer, see `docs/testing.md`. It installs for the current user
+only and needs no administrator rights.
 
 ## Usage
 
@@ -87,7 +93,7 @@ npm run check
 ## Licence
 
 MIT, see `LICENSE`. The open-source software it uses is listed in
-`THIRD-PARTY-NOTICES.md`.
+`THIRD-PARTY-NOTICES.md`, with every licence text in `licenses/`.
 
 ## Acknowledgements
 

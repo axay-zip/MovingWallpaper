@@ -3,8 +3,10 @@
 This app is made with the open-source software below. Each keeps its own
 licence. Versions are exact.
 
-This list covers the direct dependencies. The indirect ones, and the licence
-texts in `licenses/`, are added before the first release (VERIFY).
+This page lists the direct dependencies. Every library in the app, indirect ones
+included, is listed with its licence text in `licenses/rust-crates.md` (made by
+cargo-about) and `licenses/npm-packages.md` (made by
+license-checker-rseidelsohn).
 
 ## In the app
 
@@ -22,12 +24,22 @@ texts in `licenses/`, are added before the first release (VERIFY).
 | tauri-plugin-dialog | 2.9.0 | MIT OR Apache-2.0 | File picker | https://github.com/tauri-apps/plugins-workspace |
 | @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | Settings window | https://github.com/tauri-apps/tauri |
 | @tauri-apps/plugin-dialog | 2.9.0 | MIT OR Apache-2.0 | File picker | https://github.com/tauri-apps/plugins-workspace |
-| svelte | 5.61.1 | MIT | Settings window | https://github.com/sveltejs/svelte |
+| svelte | 5.61.1 | MIT | Settings window (its runtime is in the page) | https://github.com/sveltejs/svelte |
 | @lucide/svelte | 1.93.0 | ISC | Icons | https://github.com/lucide-icons/lucide |
 
 Some indirect dependencies of Tauri are under MPL-2.0: cssparser, cssparser-macros,
 dtoa-short, option-ext and selectors. MPL-2.0 applies per file. They are used
 unchanged, and their source is available from their projects.
+
+## In the installer
+
+The installer is made with NSIS 3.13 (https://nsis.sourceforge.io), whose code
+in the installer is under the zlib/libpng licence.
+
+## Made for this project
+
+The default wallpapers (drawn by `tools/make-defaults`) and the logo
+(`assets/logo`) are this project's own work, under its MIT licence.
 
 ## Used by Windows
 
@@ -37,6 +49,7 @@ not open source. It is not included with this app.
 ## Used to build it
 
 Vite 8.4.4 (MIT), TypeScript 7.1.2 (Apache-2.0), Vitest 5.1.2 (MIT), happy-dom
-21.0.4 (MIT), svelte-check 4.8.1 (MIT), the Tauri command-line tools 2.13.1
-(Apache-2.0 OR MIT), cargo-deny 0.22.3 (MIT OR Apache-2.0). None of these is
-part of the app.
+21.0.4 (MIT), svelte-check 4.8.1 (MIT), @sveltejs/ts-content-mapper 0.2.1 (MIT),
+the Tauri command-line tools 2.13.1 (Apache-2.0 OR MIT), cargo-deny 0.22.3 and
+cargo-about 0.9.3 (both MIT OR Apache-2.0), license-checker-rseidelsohn 5.0.1
+(BSD-3-Clause). None of these is part of the app.

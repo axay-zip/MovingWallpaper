@@ -1,0 +1,54 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      # Actions are pinned to commits; the comment says which release.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12
+        with:
+          toolchain: 1.100.1
+          components: clippy, rustfmt
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: settings-ui/package-lock.json
+
+      - name: Settings window tests
+        working-directory: settings-ui
+        run: |
+          npm ci
+          npm test
+          npm run check
+
+      - name: Formatting
+        run: cargo fmt --all --check
+
+      - name: Lints
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # platform-windows plays real video through a graphics card, which
+      # build machines do not have; it is tested on a computer that does.
+      - name: Tests
+        run: cargo test -p engine -p protocol -p core-app -p settings-window -p make-defaults
+
+      - name: Rust licences and advisories
+        run: |
+          cargo install --locked cargo-deny@0.22.3
+          cargo deny check
+
+      - name: npm licences
+        working-directory: settings-ui
+        run: npx --yes license-checker-rseidelsohn@5.0.1 --production --excludePrivatePackages --onlyAllow "MIT;ISC;Apache-2.0;BSD-2-Clause;BSD-3-Clause;0BSD;Zlib;Unicode-3.0;Unlicense;MPL-2.0;Apache-2.0 OR MIT;MIT OR Apache-2.0"

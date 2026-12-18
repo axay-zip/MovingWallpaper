@@ -14,6 +14,7 @@ settings-ui/src-tauri/gen/
 # Generated media and measurements
 *.mp4
 prototype/windows/bench/results.csv
+tools/bench/results.csv
 
 # Private planning notes
 notes/
