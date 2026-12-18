@@ -1,0 +1,7 @@
+# The app name and identifier are stored only here.
+name = "Moving Wallpaper"
+# PROVISIONAL: neutral placeholder until the owner chooses a name.
+identifier = "app.movingwallpaper.provisional"
+
+[icons]
+# Paths are filled in when the artwork exists.

@@ -1,0 +1,31 @@
+[package]
+name = "settings-window"
+description = "The settings window: shows the core's state and sends it requests."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "settings-window"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "=2.8.1", features = [] }
+
+[dependencies]
+protocol.workspace = true
+platform-windows.workspace = true
+engine.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tauri = { version = "=2.13.1", features = ["protocol-asset"] }
+tauri-plugin-dialog = "=2.9.0"
+
+[dependencies.windows]
+workspace = true
+features = ["Win32_Foundation", "Win32_System_Registry"]
+
+[lints]
+workspace = true

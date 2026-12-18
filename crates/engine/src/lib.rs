@@ -1,0 +1,15 @@
+//! Pure logic for the wallpaper app. No operating system calls beyond std file access.
+
+pub mod display;
+pub mod estimate;
+pub mod fit;
+pub mod library;
+pub mod pacing;
+pub mod pause;
+pub mod settings;
+
+pub use display::{Changes, Display, plan_changes};
+pub use estimate::{Estimate, Limits, Media, Screen, Trial, Verdict, estimate, verdict};
+pub use fit::{Shape, fit_rects, nearest_shape};
+pub use library::{Fit, Wallpaper};
+pub use settings::{Loaded, Quality, Settings, Spread, Theme, config_dir, load, save};

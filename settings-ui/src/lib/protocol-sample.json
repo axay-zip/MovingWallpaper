@@ -1,0 +1,131 @@
+{
+  "inspection": {
+    "can_optimize": true,
+    "estimate": {
+      "decoded_by_card": true,
+      "graphics": 2,
+      "measured": true,
+      "ram": 1,
+      "size": [
+        3840,
+        2160
+      ]
+    },
+    "hardware": true,
+    "limits": {
+      "graphics_free": null,
+      "graphics_total": 4294967296,
+      "max_size": [
+        8192,
+        8192
+      ],
+      "ram_free": 8589934592,
+      "ram_total": 17179869184,
+      "shared_memory": false
+    },
+    "media": {
+      "codec": "h264",
+      "file_bytes": 1048576,
+      "fps": 29.969999313354492,
+      "height": 2160,
+      "kind": "video",
+      "ten_bit": false,
+      "width": 3840
+    },
+    "verdict": {
+      "Heavy": [
+        "a",
+        "b"
+      ]
+    }
+  },
+  "state": {
+    "displays": [
+      {
+        "area": {
+          "bottom": 1080,
+          "left": -1920,
+          "right": 0,
+          "top": 0
+        },
+        "id": "d1",
+        "name": "Monitor",
+        "primary": false,
+        "refresh": 60,
+        "scale": 1.25,
+        "work_area": {
+          "bottom": 1080,
+          "left": -1920,
+          "right": 0,
+          "top": 0
+        }
+      }
+    ],
+    "limits": {
+      "graphics_free": 3221225472,
+      "graphics_total": 4294967296,
+      "max_size": [
+        8192,
+        8192
+      ],
+      "ram_free": 8589934592,
+      "ram_total": 17179869184,
+      "shared_memory": false
+    },
+    "paused": {
+      "d1": "Covered"
+    },
+    "problems": {
+      "3": "The file is missing."
+    },
+    "settings": {
+      "always_pause_for": [
+        "game.exe"
+      ],
+      "assigned": {
+        "d1": 3
+      },
+      "library": [
+        {
+          "fit": "contain",
+          "id": 3,
+          "kind": "video",
+          "path": "a.mp4",
+          "speed": 1.5,
+          "volume": 0.25
+        }
+      ],
+      "pause_any_app": false,
+      "pause_full_screen": true,
+      "pause_on_battery": false,
+      "quality": "balanced",
+      "set_still": true,
+      "sound_display": "d1",
+      "spread": "separate",
+      "start_with_computer": true,
+      "theme": "system",
+      "version": 1,
+      "welcome_done": false
+    },
+    "still_note": "Your background is a slideshow.",
+    "thumbnails": {
+      "3": "thumbnails\\3.jpg"
+    },
+    "usage": {
+      "cpu": 0.5,
+      "graphics": 314572800,
+      "ram": 52428800
+    }
+  },
+  "verdicts": [
+    "Comfortable",
+    {
+      "Heavy": [
+        "It is heavy."
+      ]
+    },
+    {
+      "CannotRun": "It cannot run."
+    }
+  ]
+}

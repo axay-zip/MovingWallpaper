@@ -1,0 +1,287 @@
+/* Colours for both looks. The window program sets the same background colour
+   before the page loads, so there is no flash. */
+:root {
+  color-scheme: light;
+  --bg: #f3f4f6;
+  --surface: #ffffff;
+  --text: #1a1c22;
+  --quiet: #5e6370;
+  --line: #d9dce3;
+  --accent: #2f5fd0;
+  --accent-text: #ffffff;
+  --focus: #2f5fd0;
+  --well: #e6e8ed;
+  --good: #2e7d4f;
+  --good-bg: #e8f4ec;
+  --warn: #a35f00;
+  --warn-bg: #fdf1df;
+  --danger: #b3261e;
+  --danger-bg: #fbe9e7;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #1b1c20;
+  --surface: #25272d;
+  --text: #ecedf1;
+  --quiet: #a3a7b3;
+  --line: #383b44;
+  --accent: #8aa8ff;
+  --accent-text: #10131c;
+  --focus: #8aa8ff;
+  --well: #30323a;
+  --good: #6fcf97;
+  --good-bg: #1f3329;
+  --warn: #f0b05a;
+  --warn-bg: #3a2e1c;
+  --danger: #ff8a80;
+  --danger-bg: #3d2523;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.bar {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+.bar h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+nav {
+  display: flex;
+  gap: 4px;
+}
+
+nav button {
+  border-color: transparent;
+  background: none;
+  color: var(--quiet);
+}
+
+nav button:hover {
+  color: var(--text);
+}
+
+nav button[aria-current='page'] {
+  color: var(--text);
+  font-weight: 600;
+  background: var(--well);
+}
+
+main {
+  flex: 1;
+  padding: 24px 20px;
+  min-height: 0;
+}
+
+main.page {
+  padding: 0;
+  overflow-y: auto;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 8px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+}
+
+.status .state {
+  font-weight: 600;
+}
+
+.status button {
+  margin-left: auto;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quiet {
+  color: var(--quiet);
+}
+
+.notice {
+  max-width: 34rem;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.notice h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.notice p {
+  margin: 0 0 14px;
+}
+
+button {
+  font: inherit;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* The settings pages. */
+.page-body {
+  padding: 20px 24px 32px;
+  max-width: 46rem;
+}
+
+.page-body h2 {
+  margin: 0 0 20px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.group {
+  margin: 0 0 24px;
+  padding: 0;
+  border: 0;
+}
+
+.group legend,
+.group h3 {
+  margin: 0 0 10px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.choice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.choice input {
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+
+.choice > span {
+  display: flex;
+  flex-direction: column;
+}
+
+.note {
+  color: var(--quiet);
+  font-size: 12.5px;
+}
+
+.group > .note {
+  margin: 6px 0 0;
+}
+
+.row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.row .label {
+  color: var(--quiet);
+  white-space: nowrap;
+}
+
+input[type='text'],
+select {
+  font: inherit;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  min-width: 0;
+  flex: 1;
+}
+
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.problem {
+  color: var(--danger);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

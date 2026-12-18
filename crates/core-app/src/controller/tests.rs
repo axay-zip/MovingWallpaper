@@ -1,0 +1,1154 @@
+use std::cell::Cell;
+
+use super::*;
+use engine::estimate::{Estimate, Media};
+
+/// What the fake platform was asked to do, in order.
+#[derive(Debug, Clone, PartialEq)]
+enum Call {
+    Start(Key, PathBuf, Vec<String>, i64),
+    SetDisplays(Key, Vec<String>),
+    Hold(Key),
+    Resume(Key),
+    End(Key),
+    Hide(String),
+    Still(String),
+    Restore,
+    Open(String),
+    Save,
+    StartWithComputer(bool),
+    Quit,
+    Optimize(u64, PathBuf, Screen, Quality),
+    CancelOptimize,
+    Progress(u64, u8),
+    Volume(Key, f32),
+    Thumbnails(Vec<u64>),
+}
+
+struct Fake {
+    now: Cell<u64>,
+    calls: Vec<Call>,
+    files: BTreeSet<PathBuf>,
+    windows: Vec<AppWindow>,
+    verdict: Option<Verdict>,
+    default: Option<PathBuf>,
+    pushes: usize,
+    /// What starting a copy answers.
+    optimize: Result<(), String>,
+    inspected_with: Option<Quality>,
+    /// The volume each session plays at now.
+    volumes: BTreeMap<Key, f32>,
+    /// Thumbnails that are made.
+    thumbs: BTreeMap<u64, String>,
+}
+
+impl Fake {
+    fn new() -> Self {
+        Fake {
+            now: Cell::new(1_000),
+            calls: Vec::new(),
+            files: [
+                PathBuf::from("a.mp4"),
+                PathBuf::from("b.mp4"),
+                PathBuf::from("d.mp4"),
+            ]
+            .into(),
+            windows: Vec::new(),
+            verdict: None,
+            default: Some(PathBuf::from("d.mp4")),
+            pushes: 0,
+            optimize: Ok(()),
+            inspected_with: None,
+            volumes: BTreeMap::new(),
+            thumbs: BTreeMap::new(),
+        }
+    }
+
+    fn starts(&self) -> Vec<&Call> {
+        self.calls
+            .iter()
+            .filter(|c| matches!(c, Call::Start(..)))
+            .collect()
+    }
+}
+
+impl Platform for Fake {
+    fn now_ms(&self) -> u64 {
+        self.now.get()
+    }
+    fn exists(&self, path: &Path) -> bool {
+        self.files.contains(path)
+    }
+    fn app_windows(&self) -> Vec<AppWindow> {
+        self.windows.clone()
+    }
+    fn computer(&self) -> Computer {
+        Computer {
+            locked: false,
+            screen_off: false,
+            remote: false,
+            on_battery: false,
+        }
+    }
+    fn usage(&self) -> Usage {
+        Usage {
+            ram: 0,
+            graphics: 0,
+            cpu: 0.0,
+        }
+    }
+    fn limits(&self) -> Limits {
+        limits()
+    }
+    fn inspect(&mut self, _: &Path, _: &[Screen], quality: Quality) -> Option<Inspection> {
+        self.inspected_with = Some(quality);
+        self.verdict.clone().map(|verdict| Inspection {
+            media: Media {
+                width: 3840,
+                height: 2160,
+                fps: 30.0,
+                codec: "h264".into(),
+                ten_bit: false,
+                file_bytes: 1,
+                kind: "video".into(),
+            },
+            estimate: Estimate {
+                ram: 1,
+                graphics: 1,
+                measured: false,
+                size: (3840, 2160),
+                decoded_by_card: true,
+            },
+            limits: limits(),
+            hardware: Some(true),
+            verdict,
+            can_optimize: false,
+        })
+    }
+    fn default_wallpaper(&self, _: Shape) -> Option<PathBuf> {
+        self.default.clone()
+    }
+    fn set_volume(&mut self, key: Key, play: &Play) {
+        self.calls.push(Call::Volume(key, play.volume));
+        self.volumes.insert(key, play.volume);
+    }
+    fn start(&mut self, key: Key, play: &Play, displays: &[String], at: i64) {
+        self.volumes.insert(key, play.volume);
+        self.calls
+            .push(Call::Start(key, play.path.clone(), displays.to_vec(), at));
+    }
+    fn set_displays(&mut self, key: Key, displays: &[String]) {
+        self.calls.push(Call::SetDisplays(key, displays.to_vec()));
+    }
+    fn hold(&mut self, key: Key) {
+        self.calls.push(Call::Hold(key));
+    }
+    fn resume(&mut self, key: Key) {
+        self.calls.push(Call::Resume(key));
+    }
+    fn end(&mut self, key: Key) -> i64 {
+        self.calls.push(Call::End(key));
+        5_000
+    }
+    fn hide(&mut self, display: &str) {
+        self.calls.push(Call::Hide(display.into()));
+    }
+    fn set_still(&mut self, display: &str, _: u64, _: &Path) {
+        self.calls.push(Call::Still(display.into()));
+    }
+    fn restore_background(&mut self) {
+        self.calls.push(Call::Restore);
+    }
+    fn open_window(&mut self, page: &str) {
+        self.calls.push(Call::Open(page.into()));
+    }
+    fn push(&mut self, _: &State) {
+        self.pushes += 1;
+    }
+    fn save(&mut self, _: &Settings) {
+        self.calls.push(Call::Save);
+    }
+    fn set_start_with_computer(&mut self, on: bool) {
+        self.calls.push(Call::StartWithComputer(on));
+    }
+    fn quit(&mut self) {
+        self.calls.push(Call::Quit);
+    }
+    fn start_optimize(
+        &mut self,
+        id: u64,
+        path: &Path,
+        screen: Screen,
+        quality: Quality,
+    ) -> Result<(), String> {
+        self.calls
+            .push(Call::Optimize(id, path.to_path_buf(), screen, quality));
+        self.optimize.clone()
+    }
+    fn cancel_optimize(&mut self) {
+        self.calls.push(Call::CancelOptimize);
+    }
+    fn make_thumbnails(&mut self, library: &[Wallpaper]) {
+        self.calls
+            .push(Call::Thumbnails(library.iter().map(|w| w.id).collect()));
+    }
+    fn thumbnails(&self) -> BTreeMap<u64, String> {
+        self.thumbs.clone()
+    }
+    fn push_progress(&mut self, id: u64, percent: u8) {
+        self.calls.push(Call::Progress(id, percent));
+    }
+}
+
+fn limits() -> Limits {
+    Limits {
+        ram_total: 32 << 30,
+        ram_free: 16 << 30,
+        graphics_total: None,
+        graphics_free: None,
+        shared_memory: false,
+        max_size: None,
+    }
+}
+
+fn area(left: i32, width: i32) -> Area {
+    Area {
+        left,
+        top: 0,
+        right: left + width,
+        bottom: 1080,
+    }
+}
+
+fn display(id: &str, left: i32, primary: bool) -> Display {
+    Display {
+        id: id.into(),
+        name: id.into(),
+        area: area(left, 1920),
+        work_area: area(left, 1920),
+        refresh: 60,
+        scale: 1.0,
+        primary,
+    }
+}
+
+fn two() -> Vec<Display> {
+    vec![display("A", 0, true), display("B", 1920, false)]
+}
+
+fn library(settings: &mut Settings, paths: &[&str]) {
+    for (i, p) in paths.iter().enumerate() {
+        settings.library.push(Wallpaper {
+            id: i as u64 + 1,
+            kind: "video".into(),
+            path: PathBuf::from(p),
+            fit: Fit::default(),
+            speed: 1.0,
+            volume: 0.0,
+        });
+    }
+}
+
+/// Settings after the welcome, with `a.mp4` (id 1) on every display.
+fn playing_settings(displays: &[Display]) -> Settings {
+    let mut s = Settings {
+        welcome_done: true,
+        ..Settings::default()
+    };
+    library(&mut s, &["a.mp4", "b.mp4"]);
+    for d in displays {
+        s.assigned.insert(d.id.clone(), 1);
+    }
+    s
+}
+
+fn controller(settings: Settings, displays: Vec<Display>) -> Controller<Fake> {
+    Controller::new(Fake::new(), settings, displays)
+}
+
+fn full(on: &Display) -> AppWindow {
+    AppWindow {
+        area: on.work_area,
+        program: "editor.exe".into(),
+        minimized: false,
+        cloaked: false,
+        transparent: false,
+        ours: false,
+    }
+}
+
+/// Moves the clock on and lets every timer that is due run.
+fn advance(c: &mut Controller<Fake>, ms: u64) {
+    let end = c.platform.now.get() + ms;
+    while let Some(t) = c.next_wake().filter(|t| *t <= end) {
+        c.platform.now.set(t.max(c.platform.now.get()));
+        c.tick();
+    }
+    c.platform.now.set(end);
+}
+
+#[test]
+fn first_opening_applies_default_and_opens_welcome() {
+    let mut c = controller(Settings::default(), two());
+    c.launch(Launch::Normal, None);
+    let calls = &c.platform.calls;
+    assert!(calls.contains(&Call::Open("welcome".into())));
+    assert_eq!(
+        c.platform.starts(),
+        vec![&Call::Start(
+            1,
+            "d.mp4".into(),
+            vec!["A".into(), "B".into()],
+            0
+        )]
+    );
+    assert_eq!(c.settings().assigned.len(), 2);
+    assert!(calls.contains(&Call::Save));
+}
+
+#[test]
+fn first_opening_without_a_default_still_opens_welcome() {
+    let mut fake = Fake::new();
+    fake.default = None;
+    let mut c = Controller::new(fake, Settings::default(), two());
+    c.launch(Launch::Normal, None);
+    assert!(c.platform.calls.contains(&Call::Open("welcome".into())));
+    assert!(c.platform.starts().is_empty());
+}
+
+#[test]
+fn later_opening_shows_library() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Normal, None);
+    assert!(c.platform.calls.contains(&Call::Open("library".into())));
+    assert!(!c.platform.calls.contains(&Call::Open("welcome".into())));
+    assert_eq!(c.platform.starts().len(), 1);
+}
+
+#[test]
+fn background_start_is_silent() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    assert!(!c.platform.calls.iter().any(|x| matches!(x, Call::Open(_))));
+    assert_eq!(c.platform.starts().len(), 1);
+}
+
+#[test]
+fn start_with_computer_follows_the_setting() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    assert!(c.platform.calls.contains(&Call::StartWithComputer(true)));
+    c.request(Request::SetSettings(SettingsPatch {
+        start_with_computer: Some(false),
+        ..SettingsPatch::default()
+    }));
+    assert!(c.platform.calls.contains(&Call::StartWithComputer(false)));
+}
+
+#[test]
+fn second_copy_asks_the_first_to_open() {
+    // The second copy sends OpenWindow through the pipe; the first opens it.
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    assert_eq!(c.request(Request::OpenWindow), Reply::Done);
+    assert!(c.platform.calls.contains(&Call::Open("library".into())));
+}
+
+#[test]
+fn missing_file_clears_surface_and_reports() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.platform.files.remove(Path::new("a.mp4"));
+    c.launch(Launch::Background, None);
+    assert!(c.platform.starts().is_empty());
+    assert!(c.platform.calls.contains(&Call::Hide("A".into())));
+    assert!(c.platform.calls.contains(&Call::Hide("B".into())));
+    assert!(c.state().problems[&1].contains("cannot be found"));
+}
+
+#[test]
+fn file_returning_resumes() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.platform.files.remove(Path::new("a.mp4"));
+    c.launch(Launch::Background, None);
+    // Checked every 30 s while missing; nothing earlier without an event.
+    let first = c.next_wake().unwrap();
+    assert_eq!(first, 1_000 + MISSING_EVERY_MS);
+    c.platform.files.insert("a.mp4".into());
+    advance(&mut c, 29_000);
+    assert!(c.platform.starts().is_empty());
+    advance(&mut c, 2_000);
+    assert_eq!(c.platform.starts().len(), 1);
+    assert!(!c.state().problems.contains_key(&1));
+    // Nothing missing: no more checks.
+    assert_eq!(c.next_wake(), None);
+}
+
+#[test]
+fn file_returning_is_noticed_on_a_window_change() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.platform.files.remove(Path::new("a.mp4"));
+    c.launch(Launch::Background, None);
+    c.platform.files.insert("a.mp4".into());
+    c.windows_changed();
+    assert_eq!(c.platform.starts().len(), 1);
+}
+
+#[test]
+fn a_file_lost_while_playing_is_missing_not_broken() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    c.platform.files.remove(Path::new("a.mp4"));
+    c.played(1, Played::Failed("The file cannot be found.".into()));
+    assert!(c.state().problems[&1].contains("cannot be found"));
+    c.platform.files.insert("a.mp4".into());
+    advance(&mut c, MISSING_EVERY_MS + 1);
+    assert_eq!(c.platform.starts().len(), 2);
+}
+
+#[test]
+fn two_failures_in_a_minute_stop_retrying() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    c.played(1, Played::Failed("The video is damaged.".into()));
+    // One failure: tried again at once.
+    assert_eq!(c.platform.starts().len(), 2);
+    advance(&mut c, 10_000);
+    c.played(2, Played::Failed("The video is damaged.".into()));
+    assert_eq!(c.platform.starts().len(), 2);
+    assert_eq!(c.state().problems[&1], "The video is damaged.");
+    c.windows_changed();
+    advance(&mut c, 120_000);
+    assert_eq!(c.platform.starts().len(), 2);
+}
+
+#[test]
+fn failures_far_apart_keep_retrying() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    c.played(1, Played::Failed("x".into()));
+    advance(&mut c, 61_000);
+    c.played(2, Played::Failed("x".into()));
+    assert_eq!(c.platform.starts().len(), 3);
+}
+
+#[test]
+fn applying_again_gives_a_stopped_wallpaper_a_new_chance() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    c.played(1, Played::Failed("x".into()));
+    c.played(2, Played::Failed("x".into()));
+    c.request(Request::Apply {
+        id: 1,
+        displays: vec![],
+        confirmed: false,
+    });
+    assert_eq!(c.platform.starts().len(), 3);
+}
+
+#[test]
+fn two_crashes_start_paused() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(
+        Launch::Background,
+        Some("The app stopped unexpectedly twice.".into()),
+    );
+    assert!(c.platform.starts().is_empty());
+    assert_eq!(c.state().paused.get("A"), Some(&Reason::User));
+    assert!(c.state().problems[&0].contains("twice"));
+    c.request(Request::Pause(false));
+    assert_eq!(c.platform.starts().len(), 1);
+    assert!(!c.state().problems.contains_key(&0));
+}
+
+#[test]
+fn quit_restores_background() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    assert_eq!(c.request(Request::Quit), Reply::Done);
+    let calls = &c.platform.calls;
+    let end = calls.iter().position(|x| *x == Call::End(1)).unwrap();
+    let restore = calls.iter().position(|x| *x == Call::Restore).unwrap();
+    let quit = calls.iter().position(|x| *x == Call::Quit).unwrap();
+    assert!(end < restore && restore < quit);
+    // Nothing starts again while quitting.
+    c.windows_changed();
+    assert_eq!(c.platform.starts().len(), 1);
+}
+
+#[test]
+fn one_display_pauses_alone() {
+    let displays = two();
+    let mut c = controller(playing_settings(&displays), displays.clone());
+    c.launch(Launch::Background, None);
+    c.platform.windows = vec![full(&displays[0])];
+    c.windows_changed();
+    advance(&mut c, 600);
+    // A leaves the session and keeps its picture; B plays on.
+    assert!(
+        c.platform
+            .calls
+            .contains(&Call::SetDisplays(1, vec!["B".into()]))
+    );
+    assert!(!c.platform.calls.contains(&Call::Hold(1)));
+    assert_eq!(c.state().paused.get("A"), Some(&Reason::Covered));
+    assert_eq!(c.state().paused.get("B"), None);
+    // After 10 s A is released fully and hidden; the session goes on.
+    advance(&mut c, 10_500);
+    assert!(c.platform.calls.contains(&Call::Hide("A".into())));
+    assert!(!c.platform.calls.contains(&Call::End(1)));
+}
+
+#[test]
+fn everything_covered_holds_then_ends() {
+    let displays = two();
+    let mut c = controller(playing_settings(&displays), displays.clone());
+    c.launch(Launch::Background, None);
+    c.platform.windows = displays.iter().map(full).collect();
+    c.windows_changed();
+    advance(&mut c, 600);
+    assert!(c.platform.calls.contains(&Call::Hold(1)));
+    advance(&mut c, 10_500);
+    assert!(c.platform.calls.contains(&Call::End(1)));
+    // Uncovered: starts again where it stopped.
+    c.platform.windows.clear();
+    c.windows_changed();
+    advance(&mut c, 600);
+    assert_eq!(
+        c.platform.starts().last(),
+        Some(&&Call::Start(
+            2,
+            "a.mp4".into(),
+            vec!["A".into(), "B".into()],
+            5_000
+        ))
+    );
+}
+
+#[test]
+fn a_gif_starts_from_its_first_picture_after_a_full_release() {
+    let displays = two();
+    let mut s = playing_settings(&displays);
+    s.library[0].kind = "gif".into();
+    let mut c = controller(s, displays.clone());
+    c.launch(Launch::Background, None);
+    c.platform.windows = displays.iter().map(full).collect();
+    c.windows_changed();
+    advance(&mut c, 11_100);
+    c.platform.windows.clear();
+    c.windows_changed();
+    advance(&mut c, 600);
+    assert!(matches!(
+        c.platform.starts().last(),
+        Some(Call::Start(2, _, _, 0))
+    ));
+}
+
+/// Both displays paused by small windows, so part of each wallpaper shows.
+fn peek(c: &mut Controller<Fake>, displays: &[Display]) {
+    let mut small = full(&displays[0]);
+    small.area.right = 500;
+    let mut small_b = full(&displays[1]);
+    small_b.area.right = small_b.area.left + 500;
+    c.platform.windows = vec![small, small_b];
+    c.windows_changed();
+}
+
+fn peeking() -> (Controller<Fake>, Vec<Display>) {
+    let displays = two();
+    let mut s = playing_settings(&displays);
+    s.pause_any_app = true;
+    let mut c = controller(s, displays.clone());
+    c.launch(Launch::Background, None);
+    (c, displays)
+}
+
+#[test]
+fn a_visible_pause_rests_on_the_still() {
+    let (mut c, displays) = peeking();
+    c.still_done("A", 1, Ok(()));
+    c.still_done("B", 1, Ok(()));
+    peek(&mut c, &displays);
+    advance(&mut c, 600);
+    assert!(c.platform.calls.contains(&Call::Hold(1)));
+    // After 10 s the windows go and the still underneath shows instead.
+    advance(&mut c, 10_500);
+    assert!(c.platform.calls.contains(&Call::Hide("A".into())));
+    assert!(c.platform.calls.contains(&Call::Hide("B".into())));
+    assert!(c.platform.calls.contains(&Call::End(1)));
+    // Playing again starts where it stopped.
+    c.platform.windows.clear();
+    c.windows_changed();
+    advance(&mut c, 600);
+    assert_eq!(
+        c.platform.starts().last(),
+        Some(&&Call::Start(
+            2,
+            "a.mp4".into(),
+            vec!["A".into(), "B".into()],
+            5_000
+        ))
+    );
+}
+
+#[test]
+fn a_visible_pause_without_a_still_keeps_the_player() {
+    let (mut c, displays) = peeking();
+    c.still_done("A", 1, Err("no".into()));
+    peek(&mut c, &displays);
+    advance(&mut c, 11_100);
+    assert!(c.platform.calls.contains(&Call::Hold(1)));
+    assert!(!c.platform.calls.contains(&Call::End(1)));
+    assert!(!c.platform.calls.contains(&Call::Hide("A".into())));
+}
+
+#[test]
+fn a_still_that_arrives_late_still_frees_the_player() {
+    let (mut c, displays) = peeking();
+    peek(&mut c, &displays);
+    advance(&mut c, 11_100);
+    assert!(!c.platform.calls.contains(&Call::End(1)));
+    c.still_done("A", 1, Ok(()));
+    // B has no still yet: A goes, B keeps the paused player.
+    assert!(c.platform.calls.contains(&Call::Hide("A".into())));
+    assert!(
+        c.platform
+            .calls
+            .contains(&Call::SetDisplays(1, vec!["B".into()]))
+    );
+    assert!(!c.platform.calls.contains(&Call::End(1)));
+    c.still_done("B", 1, Ok(()));
+    assert!(c.platform.calls.contains(&Call::End(1)));
+}
+
+#[test]
+fn a_still_of_an_earlier_wallpaper_does_not_count() {
+    let (mut c, displays) = peeking();
+    c.still_done("A", 1, Ok(()));
+    c.still_done("B", 1, Ok(()));
+    // Wallpaper 2 on both displays; its still is not ready yet.
+    c.request(Request::Apply {
+        id: 2,
+        displays: vec![],
+        confirmed: true,
+    });
+    c.still_done("A", 1, Ok(()));
+    peek(&mut c, &displays);
+    advance(&mut c, 11_100);
+    assert!(!c.platform.calls.contains(&Call::End(2)));
+    assert!(!c.platform.calls.contains(&Call::Hide("A".into())));
+}
+
+#[test]
+fn a_new_wallpaper_during_a_long_pause_waits_for_its_own_still() {
+    let (mut c, displays) = peeking();
+    c.still_done("A", 1, Ok(()));
+    c.still_done("B", 1, Ok(()));
+    peek(&mut c, &displays);
+    advance(&mut c, 11_100);
+    c.request(Request::Apply {
+        id: 2,
+        displays: vec!["A".into()],
+        confirmed: true,
+    });
+    // The background still shows wallpaper 1, so A shows the new one, paused.
+    assert!(
+        c.platform
+            .calls
+            .contains(&Call::Start(2, "b.mp4".into(), vec!["A".into()], 0))
+    );
+    assert!(c.platform.calls.contains(&Call::Hold(2)));
+    assert!(!c.platform.calls.contains(&Call::End(2)));
+    c.still_done("A", 2, Ok(()));
+    assert!(c.platform.calls.contains(&Call::End(2)));
+}
+
+#[test]
+fn going_back_to_a_wallpaper_sets_its_still_again() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    for id in [2, 1] {
+        c.request(Request::Apply {
+            id,
+            displays: vec!["A".into()],
+            confirmed: true,
+        });
+    }
+    let on_a = c
+        .platform
+        .calls
+        .iter()
+        .filter(|x| **x == Call::Still("A".into()))
+        .count();
+    assert_eq!(on_a, 3);
+}
+
+#[test]
+fn span_uses_one_session() {
+    let displays = two();
+    let mut s = playing_settings(&displays);
+    s.spread = Spread::Span;
+    s.assigned.insert("B".into(), 2);
+    let mut c = controller(s, displays);
+    c.launch(Launch::Background, None);
+    assert_eq!(
+        c.platform.starts(),
+        vec![&Call::Start(
+            1,
+            "a.mp4".into(),
+            vec!["A".into(), "B".into()],
+            0
+        )]
+    );
+}
+
+#[test]
+fn separate_wallpapers_get_separate_sessions() {
+    let displays = two();
+    let mut s = playing_settings(&displays);
+    s.assigned.insert("B".into(), 2);
+    let mut c = controller(s, displays);
+    c.launch(Launch::Background, None);
+    assert_eq!(c.platform.starts().len(), 2);
+}
+
+#[test]
+fn closing_window_keeps_playing() {
+    // Closing the settings window sends nothing; playback is untouched.
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Normal, None);
+    let before = c.platform.calls.len();
+    c.windows_changed();
+    let after: Vec<_> = c.platform.calls[before..].to_vec();
+    assert!(
+        after
+            .iter()
+            .all(|x| !matches!(x, Call::End(_) | Call::Hold(_)))
+    );
+}
+
+#[test]
+fn heavy_needs_confirmation() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    c.platform.verdict = Some(Verdict::Heavy(vec!["It uses a lot of memory.".into()]));
+    let first = c.request(Request::Apply {
+        id: 2,
+        displays: vec!["A".into()],
+        confirmed: false,
+    });
+    assert!(matches!(first, Reply::Inspection(_)));
+    assert_eq!(c.settings().assigned["A"], 1);
+    let second = c.request(Request::Apply {
+        id: 2,
+        displays: vec!["A".into()],
+        confirmed: true,
+    });
+    assert!(matches!(second, Reply::State(_)));
+    assert_eq!(c.settings().assigned["A"], 2);
+}
+
+#[test]
+fn cannot_run_is_refused() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    c.platform.verdict = Some(Verdict::CannotRun(
+        "It needs more memory than is free.".into(),
+    ));
+    let reply = c.request(Request::Apply {
+        id: 2,
+        displays: vec![],
+        confirmed: true,
+    });
+    assert_eq!(
+        reply,
+        Reply::error(ErrorCode::Failed, "It needs more memory than is free.")
+    );
+    assert_eq!(c.settings().assigned["A"], 1);
+}
+
+#[test]
+fn applying_a_missing_file_is_refused() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    c.platform.files.remove(Path::new("b.mp4"));
+    let reply = c.request(Request::Apply {
+        id: 2,
+        displays: vec![],
+        confirmed: true,
+    });
+    assert!(matches!(
+        reply,
+        Reply::Error {
+            code: ErrorCode::NotFound,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_still_is_set_once_per_display_and_wallpaper() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    c.windows_changed();
+    let stills: Vec<_> = c
+        .platform
+        .calls
+        .iter()
+        .filter(|x| matches!(x, Call::Still(_)))
+        .collect();
+    assert_eq!(
+        stills,
+        vec![&Call::Still("A".into()), &Call::Still("B".into())]
+    );
+}
+
+#[test]
+fn turning_stills_off_restores_the_background() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    c.request(Request::SetSettings(SettingsPatch {
+        set_still: Some(false),
+        ..SettingsPatch::default()
+    }));
+    assert!(c.platform.calls.contains(&Call::Restore));
+}
+
+#[test]
+fn an_unplugged_display_stops_and_returns() {
+    let displays = two();
+    let mut s = playing_settings(&displays);
+    s.assigned.insert("B".into(), 2);
+    let mut c = controller(s, displays.clone());
+    c.launch(Launch::Background, None);
+    c.displays_changed(vec![displays[0].clone()]);
+    assert!(c.platform.calls.contains(&Call::End(2)));
+    c.displays_changed(displays);
+    assert_eq!(c.platform.starts().len(), 3);
+}
+
+#[test]
+fn the_only_surface_failing_ends_the_session() {
+    let displays = vec![display("A", 0, true)];
+    let mut c = controller(playing_settings(&displays), displays);
+    c.launch(Launch::Background, None);
+    c.played(1, Played::SurfaceFailed("A".into()));
+    assert!(c.platform.calls.contains(&Call::Hide("A".into())));
+    assert!(c.state().problems.contains_key(&1));
+}
+
+#[test]
+fn a_changed_fit_restarts_the_session() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    let mut w = c.settings().library[0].clone();
+    w.fit = Fit::Contain;
+    c.request(Request::SetWallpaper(w));
+    assert!(c.platform.calls.contains(&Call::End(1)));
+    assert_eq!(c.platform.starts().len(), 2);
+}
+
+#[test]
+fn inspect_without_figures_says_not_yet() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    let reply = c.request(Request::Inspect {
+        id: 1,
+        displays: vec![],
+    });
+    assert!(matches!(
+        reply,
+        Reply::Error {
+            code: ErrorCode::Unsupported,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn removing_a_wallpaper_ends_its_session() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    c.request(Request::Remove(1));
+    assert!(c.platform.calls.contains(&Call::End(1)));
+    assert!(c.settings().assigned.is_empty());
+}
+
+#[test]
+fn explorer_restart_starts_sessions_again() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    c.desktop_rebuilt();
+    assert!(c.platform.calls.contains(&Call::End(1)));
+    assert_eq!(c.platform.starts().len(), 2);
+}
+
+fn optimize(c: &mut Controller<Fake>, id: u64) -> Reply {
+    c.request(Request::Optimize(id))
+}
+
+#[test]
+fn optimize_makes_a_copy_for_the_largest_display() {
+    let mut displays = two();
+    displays[1].area = Area {
+        left: 1920,
+        top: 0,
+        right: 1920 + 3840,
+        bottom: 2160,
+    };
+    let mut s = playing_settings(&displays);
+    s.quality = Quality::Saver;
+    let mut c = controller(s, displays);
+    c.launch(Launch::Background, None);
+    assert_eq!(optimize(&mut c, 1), Reply::Done);
+    assert!(c.platform.calls.contains(&Call::Optimize(
+        1,
+        "a.mp4".into(),
+        Screen {
+            width: 3840,
+            height: 2160
+        },
+        Quality::Saver
+    )));
+    // One at a time.
+    assert!(matches!(
+        optimize(&mut c, 2),
+        Reply::Error {
+            code: ErrorCode::Busy,
+            ..
+        }
+    ));
+    c.optimize_progress(1, 40);
+    assert!(c.platform.calls.contains(&Call::Progress(1, 40)));
+    c.request(Request::CancelOptimize);
+    assert!(c.platform.calls.contains(&Call::CancelOptimize));
+}
+
+#[test]
+fn a_finished_copy_joins_the_library_without_being_applied() {
+    let mut s = playing_settings(&two());
+    s.library[0].fit = Fit::Contain;
+    s.library[0].speed = 0.5;
+    let mut c = controller(s, two());
+    c.launch(Launch::Background, None);
+    optimize(&mut c, 1);
+    let saves = c
+        .platform
+        .calls
+        .iter()
+        .filter(|x| **x == Call::Save)
+        .count();
+    c.optimized(1, Ok(PathBuf::from("copies/a 1920x1080.mp4")));
+    let copy = c.settings().library.last().unwrap().clone();
+    assert_eq!(copy.id, 3);
+    assert_eq!(copy.path, PathBuf::from("copies/a 1920x1080.mp4"));
+    assert_eq!(
+        (copy.kind.as_str(), copy.fit, copy.speed),
+        ("video", Fit::Contain, 0.5)
+    );
+    assert_eq!(c.settings().assigned["A"], 1);
+    let saved = c
+        .platform
+        .calls
+        .iter()
+        .filter(|x| **x == Call::Save)
+        .count();
+    assert_eq!(saved, saves + 1);
+    // The next one may start.
+    assert_eq!(optimize(&mut c, 2), Reply::Done);
+}
+
+#[test]
+fn a_failed_copy_is_told_and_a_stopped_one_is_not() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    optimize(&mut c, 1);
+    c.optimized(1, Err(platform_windows::optimize::STOPPED.into()));
+    assert_eq!(c.state().problems.get(&1), None);
+    optimize(&mut c, 1);
+    c.optimized(
+        1,
+        Err("There is not enough free disk space for the smaller copy".into()),
+    );
+    assert_eq!(
+        c.state().problems.get(&1).map(String::as_str),
+        Some("There is not enough free disk space for the smaller copy")
+    );
+    assert_eq!(c.settings().library.len(), 2);
+}
+
+#[test]
+fn a_copy_that_cannot_start_says_why() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    c.platform.optimize = Err("This video is not larger than your screen needs".into());
+    assert_eq!(
+        optimize(&mut c, 1),
+        Reply::error(
+            ErrorCode::Failed,
+            "This video is not larger than your screen needs"
+        )
+    );
+    // Not busy afterwards.
+    c.platform.optimize = Ok(());
+    assert_eq!(optimize(&mut c, 1), Reply::Done);
+    assert!(matches!(
+        optimize(&mut c, 9),
+        Reply::Error {
+            code: ErrorCode::Busy,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn optimizing_an_unknown_or_missing_file_is_refused() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    assert!(matches!(
+        optimize(&mut c, 9),
+        Reply::Error {
+            code: ErrorCode::NotFound,
+            ..
+        }
+    ));
+    c.platform.files.remove(Path::new("b.mp4"));
+    assert!(matches!(
+        optimize(&mut c, 2),
+        Reply::Error {
+            code: ErrorCode::NotFound,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn inspecting_passes_the_quality() {
+    let mut s = playing_settings(&two());
+    s.quality = Quality::Smooth;
+    let mut c = controller(s, two());
+    c.launch(Launch::Background, None);
+    c.request(Request::Inspect {
+        id: 1,
+        displays: vec![],
+    });
+    assert_eq!(c.platform.inspected_with, Some(Quality::Smooth));
+}
+
+/// Wallpaper 1 (half volume) on A, the primary display; 2 (loud) on B.
+fn with_sound() -> Controller<Fake> {
+    let displays = two();
+    let mut s = playing_settings(&displays);
+    s.assigned.insert("B".into(), 2);
+    s.library[0].volume = 0.5;
+    s.library[1].volume = 0.8;
+    let mut c = controller(s, displays);
+    c.launch(Launch::Background, None);
+    c
+}
+
+fn volume(c: &Controller<Fake>, wallpaper: u64) -> Option<f32> {
+    let key = c.sessions.iter().find(|s| s.wallpaper == wallpaper)?.key;
+    c.platform.volumes.get(&key).copied()
+}
+
+#[test]
+fn only_the_sound_display_is_heard() {
+    let c = with_sound();
+    assert_eq!(volume(&c, 1), Some(0.5));
+    assert_eq!(volume(&c, 2), Some(0.0));
+}
+
+#[test]
+fn a_new_volume_does_not_restart_the_picture() {
+    let mut c = with_sound();
+    let starts = c.platform.starts().len();
+    let mut w = c.settings().library[0].clone();
+    w.volume = 0.3;
+    c.request(Request::SetWallpaper(w));
+    assert_eq!(c.platform.starts().len(), starts);
+    assert_eq!(volume(&c, 1), Some(0.3));
+}
+
+#[test]
+fn another_sound_display_moves_the_sound() {
+    let mut c = with_sound();
+    let starts = c.platform.starts().len();
+    c.request(Request::SetSettings(SettingsPatch {
+        sound_display: Some(Some("B".into())),
+        ..SettingsPatch::default()
+    }));
+    assert_eq!(c.platform.starts().len(), starts);
+    assert_eq!(volume(&c, 1), Some(0.0));
+    assert_eq!(volume(&c, 2), Some(0.8));
+}
+
+#[test]
+fn a_paused_sound_display_is_not_heard() {
+    // One wallpaper on both displays; A, the sound display, gets covered.
+    let displays = two();
+    let mut s = playing_settings(&displays);
+    s.library[0].volume = 0.5;
+    let mut c = controller(s, displays.clone());
+    c.launch(Launch::Background, None);
+    assert_eq!(volume(&c, 1), Some(0.5));
+    c.platform.windows = vec![full(&displays[0])];
+    c.windows_changed();
+    advance(&mut c, 600);
+    // B plays on, silently.
+    assert_eq!(volume(&c, 1), Some(0.0));
+    c.platform.windows.clear();
+    c.windows_changed();
+    advance(&mut c, 600);
+    assert_eq!(volume(&c, 1), Some(0.5));
+}
+
+fn thumbnail_calls(c: &Controller<Fake>) -> Vec<Vec<u64>> {
+    c.platform
+        .calls
+        .iter()
+        .filter_map(|x| match x {
+            Call::Thumbnails(ids) => Some(ids.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn thumbnails_follow_the_library() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    assert_eq!(thumbnail_calls(&c).last(), Some(&vec![1, 2]));
+    c.request(Request::AddFiles(vec!["c.mp4".into()]));
+    assert_eq!(thumbnail_calls(&c).last(), Some(&vec![1, 2, 3]));
+    c.request(Request::Remove(2));
+    assert_eq!(thumbnail_calls(&c).last(), Some(&vec![1, 3]));
+    c.optimized(1, Ok(PathBuf::from("copies/a 1920x1080.mp4")));
+    assert_eq!(thumbnail_calls(&c).last(), Some(&vec![1, 3, 4]));
+}
+
+#[test]
+fn finished_thumbnails_reach_the_window() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    let pushes = c.platform.pushes;
+    c.platform.thumbs.insert(1, "thumbnails\\1.jpg".into());
+    c.thumbnails_ready();
+    assert_eq!(c.platform.pushes, pushes + 1);
+    assert_eq!(
+        c.state().thumbnails.get(&1).map(String::as_str),
+        Some("thumbnails\\1.jpg")
+    );
+}
+
+#[test]
+fn the_reason_for_no_still_reaches_the_window() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    assert_eq!(c.state().still_note, None);
+    let why = "Your background is a slideshow, so the app leaves it alone.";
+    c.still_done("A", 1, Err(why.into()));
+    assert_eq!(c.state().still_note.as_deref(), Some(why));
+    // A still that works later clears it.
+    c.still_done("B", 1, Ok(()));
+    assert_eq!(c.state().still_note, None);
+}
