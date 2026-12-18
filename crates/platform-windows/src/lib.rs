@@ -17,6 +17,7 @@ pub mod sound;
 pub mod source;
 pub mod startup;
 pub mod still;
+pub mod taskbar;
 #[cfg(test)]
 mod test_support;
 pub mod theme;

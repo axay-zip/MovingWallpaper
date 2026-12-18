@@ -707,6 +707,21 @@ impl Scan {
     }
 }
 
+/// The foreground window's program (lower case) and window class. Titles
+/// are never read.
+pub fn foreground() -> Option<(String, String)> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_invalid() {
+        return None;
+    }
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    let program = open_program(pid, "")?.name;
+    let mut class = [0u16; 256];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
+    Some((program, String::from_utf16_lossy(class.get(..n)?)))
+}
+
 /// The visible top-level windows that can cover the desktop. Window titles are
 /// never read.
 pub fn app_windows() -> Vec<AppWindow> {

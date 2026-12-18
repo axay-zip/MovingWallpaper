@@ -1,5 +1,6 @@
 //! Taskbar look: which look each taskbar should have, and how it can be applied.
 
+use crate::pause::{AppWindow, Area};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -120,6 +121,66 @@ pub fn usable(look: Look, method: Method) -> Look {
         (Method::ExplorerPart, Look::Blur) => Look::Acrylic,
         (_, l) => l,
     }
+}
+
+/// A system window that changes the taskbar's situation when in front.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Special {
+    Start,
+    Search,
+    TaskView,
+}
+
+/// Recognises Start, search and Task View from the foreground window's
+/// program (lower case) and window class.
+pub fn special(program: &str, class: &str) -> Option<Special> {
+    match (program, class) {
+        ("startmenuexperiencehost.exe", _) => Some(Special::Start),
+        ("searchhost.exe" | "searchapp.exe", _) => Some(Special::Search),
+        ("explorer.exe", "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame") => {
+            Some(Special::TaskView)
+        }
+        _ => None,
+    }
+}
+
+/// What is going on at a display, from the open windows (`work` is the
+/// display's area without the taskbar) and the foreground system window.
+pub fn situation(work: Area, windows: &[AppWindow], front: Option<Special>) -> Situation {
+    let shown = windows
+        .iter()
+        .filter(|w| !w.minimized && !w.cloaked && !w.transparent && !w.ours)
+        .filter(|w| overlaps(w.area, work));
+    let mut s = Situation {
+        start_open: front == Some(Special::Start),
+        search_open: front == Some(Special::Search),
+        task_view_open: front == Some(Special::TaskView),
+        ..Situation::default()
+    };
+    for w in shown {
+        s.window_visible = true;
+        s.window_maximised |= covers(w.area, work);
+    }
+    s
+}
+
+fn overlaps(a: Area, b: Area) -> bool {
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
+fn covers(a: Area, b: Area) -> bool {
+    a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom
+}
+
+/// One situation for all taskbars: something counts if it happens anywhere.
+pub fn combined(each: &[Situation]) -> Situation {
+    each.iter().fold(Situation::default(), |a, b| Situation {
+        window_visible: a.window_visible || b.window_visible,
+        window_maximised: a.window_maximised || b.window_maximised,
+        start_open: a.start_open || b.start_open,
+        search_open: a.search_open || b.search_open,
+        task_view_open: a.task_view_open || b.task_view_open,
+    })
 }
 
 /// COM class id of the Explorer part, which Windows creates inside Explorer.
@@ -486,6 +547,122 @@ mod tests {
         ] {
             assert_eq!(parse_init(text), None, "{text:?}");
         }
+    }
+
+    fn win(left: i32, top: i32, right: i32, bottom: i32) -> AppWindow {
+        AppWindow {
+            area: Area {
+                left,
+                top,
+                right,
+                bottom,
+            },
+            program: "app.exe".into(),
+            minimized: false,
+            cloaked: false,
+            transparent: false,
+            ours: false,
+        }
+    }
+
+    const WORK: Area = Area {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1032,
+    };
+
+    #[test]
+    fn special_windows() {
+        assert_eq!(
+            special("startmenuexperiencehost.exe", "Windows.UI.Core.CoreWindow"),
+            Some(Special::Start)
+        );
+        assert_eq!(
+            special("searchhost.exe", "Windows.UI.Core.CoreWindow"),
+            Some(Special::Search)
+        );
+        assert_eq!(
+            special("searchapp.exe", "Windows.UI.Core.CoreWindow"),
+            Some(Special::Search)
+        );
+        assert_eq!(
+            special("explorer.exe", "XamlExplorerHostIslandWindow"),
+            Some(Special::TaskView)
+        );
+        assert_eq!(
+            special("explorer.exe", "MultitaskingViewFrame"),
+            Some(Special::TaskView)
+        );
+        assert_eq!(
+            special("explorer.exe", "CabinetWClass"),
+            None,
+            "a folder window"
+        );
+        assert_eq!(special("app.exe", "Windows.UI.Core.CoreWindow"), None);
+    }
+
+    #[test]
+    fn empty_desktop() {
+        assert_eq!(situation(WORK, &[], None), Situation::default());
+    }
+
+    #[test]
+    fn a_window_on_this_display_is_visible() {
+        let s = situation(WORK, &[win(100, 100, 800, 600)], None);
+        assert!(s.window_visible);
+        assert!(!s.window_maximised);
+    }
+
+    #[test]
+    fn a_window_covering_the_work_area_is_maximised() {
+        // Maximised windows overhang the work area by a few pixels.
+        let s = situation(WORK, &[win(-8, -8, 1928, 1040)], None);
+        assert!(s.window_visible && s.window_maximised);
+        let exact = situation(WORK, &[win(0, 0, 1920, 1032)], None);
+        assert!(exact.window_maximised);
+    }
+
+    #[test]
+    fn windows_elsewhere_or_hidden_do_not_count() {
+        let mut minimised = win(100, 100, 800, 600);
+        minimised.minimized = true;
+        let mut cloaked = win(100, 100, 800, 600);
+        cloaked.cloaked = true;
+        let mut overlay = win(0, 0, 1920, 1080);
+        overlay.transparent = true;
+        let mut ours = win(0, 0, 1920, 1080);
+        ours.ours = true;
+        let other_display = win(1920, 0, 3840, 1032);
+        let s = situation(
+            WORK,
+            &[minimised, cloaked, overlay, ours, other_display],
+            None,
+        );
+        assert_eq!(s, Situation::default());
+    }
+
+    #[test]
+    fn front_system_window_is_noted() {
+        assert!(situation(WORK, &[], Some(Special::Start)).start_open);
+        assert!(situation(WORK, &[], Some(Special::Search)).search_open);
+        assert!(situation(WORK, &[], Some(Special::TaskView)).task_view_open);
+    }
+
+    #[test]
+    fn combined_counts_anything_anywhere() {
+        let a = Situation {
+            window_visible: true,
+            ..Situation::default()
+        };
+        let b = Situation {
+            window_maximised: true,
+            window_visible: true,
+            ..Situation::default()
+        };
+        let c = combined(&[a, b]);
+        assert!(c.window_visible && c.window_maximised);
+        assert_eq!(combined(&[]), Situation::default());
     }
 
     #[test]
