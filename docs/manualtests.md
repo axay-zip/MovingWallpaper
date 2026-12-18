@@ -70,6 +70,31 @@ These have not been run by a person yet.
       the wallpaper still plays.
 - [ ] Windows 10 22H2: install, first opening, playback, uninstall.
 
+### Taskbar look
+
+- [ ] Windows 11 22H2 or later: allow working inside Explorer, turn the look
+      on: the taskbar turns clear within a few seconds; the status says it is
+      on.
+- [ ] Each look on the desktop (clear, solid colour, frosted) and the line
+      above the taskbar on and off.
+- [ ] A different look while a window is maximised, Start is open, search is
+      open, Task View is open: it changes when they open and back when they
+      close.
+- [ ] Switch Windows between light and dark with the look on: the look stays;
+      turn the look off: Windows' own taskbar in the new colours.
+- [ ] Restart Explorer with the look on: it comes back within a few seconds.
+- [ ] End the app in Task Manager with the look on: the taskbar returns to
+      Windows' own within a second.
+- [ ] Stop Explorer and wait: the app starts it again within about 10 seconds.
+- [ ] A second display: its taskbar gets the look too.
+- [ ] Moving wallpaper off, taskbar look on, and the other way round; both
+      from the tray as well.
+- [ ] Windows 10: the look works without working inside Explorer, and turning
+      it off brings Windows' own taskbar back.
+- [ ] Upgrade with the look on, then uninstall: no error about a file in use;
+      the old part is gone after Windows restarts.
+- [ ] Windows Security: nothing flagged.
+
 ### Living with it
 
 - [ ] Use the computer for a day with the app running: no slowdown, no

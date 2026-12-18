@@ -44,3 +44,9 @@ graphics memory went from 2237 MB to 2238 MB: flat. In that run Windows'
 background could not take a still (the computer had virtual desktops with their
 own backgrounds), so each pause kept the paused video loaded (348 MB) instead
 of showing the still; covered pauses free everything, as the table shows.
+
+## Taskbar look
+
+Mark: at most 2 MB more in the app and at most 1 MB more in Explorer, and no
+processor time while nothing changes. The part loaded into Explorer is a
+159 KB file. Measured use: VERIFY before the first release with the look.

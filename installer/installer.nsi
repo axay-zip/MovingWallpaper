@@ -20,6 +20,9 @@ SetCompressor /SOLID lzma
 
 !define CORE "core-app.exe"
 !define WINDOW "settings-window.exe"
+; The part Windows loads into Explorer for the taskbar look. Versioned:
+; Explorer keeps an older one loaded until it restarts.
+!define PART "explorer-part-${APP_VERSION}.dll"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 ; Microsoft Edge WebView2 Runtime, as Microsoft documents it.
@@ -55,6 +58,19 @@ VIAddVersionKey "LegalCopyright" "MIT licence"
 
 ; Asks a running copy to quit, which also puts the own background back, and
 ; closes the settings window. Used before an upgrade and on uninstalling.
+; Removes Explorer parts of other versions. One Explorer still holds is
+; removed when Windows restarts.
+!macro RemoveOldParts
+  FindFirst $0 $1 "$INSTDIR\explorer-part-*.dll"
+  ${DoWhile} $1 != ""
+    ${If} $1 != "${PART}"
+      Delete /REBOOTOK "$INSTDIR\$1"
+    ${EndIf}
+    FindNext $0 $1
+  ${Loop}
+  FindClose $0
+!macroend
+
 !macro StopRunning
   ${If} ${FileExists} "$INSTDIR\${CORE}"
     ExecWait '"$INSTDIR\${CORE}" --quit'
@@ -71,6 +87,11 @@ Section "Install"
   SetOutPath "$INSTDIR"
   File "..\target\release\${CORE}"
   File "..\target\release\${WINDOW}"
+  !insertmacro RemoveOldParts
+  ; The same version may be loaded in Explorer already; then it stays.
+  SetOverwrite try
+  File "/oname=${PART}" "..\target\release\explorer_part.dll"
+  SetOverwrite on
   File "..\assets\logo\icon.ico"
   File "..\LICENSE"
   File "..\THIRD-PARTY-NOTICES.md"
@@ -117,13 +138,15 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
   Delete "$INSTDIR\${CORE}"
   Delete "$INSTDIR\${WINDOW}"
+  ; Explorer may still hold the part; then it goes when Windows restarts.
+  Delete /REBOOTOK "$INSTDIR\explorer-part-*.dll"
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
   RMDir /r "$INSTDIR\defaults"
   RMDir /r "$INSTDIR\licenses"
   Delete "$INSTDIR\uninstall.exe"
-  RMDir "$INSTDIR"
+  RMDir /REBOOTOK "$INSTDIR"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
 
   ; Settings, thumbnails and smaller copies stay unless the person says so.

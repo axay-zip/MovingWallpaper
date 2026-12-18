@@ -27,6 +27,20 @@ installer, from source.
   costs nothing once closed.
 - Comes with its own wallpaper of drifting hills: dawn when Windows is in light
   mode, dusk in dark mode.
+- Can also change how the taskbar looks: clear, a solid colour or frosted, with
+  a different look while a window is maximised or Start, search or Task View is
+  open. The moving wallpaper and the taskbar look each have their own switch.
+
+### The taskbar look on newer Windows 11
+
+Windows 10 and Windows 11 21H2 let a program change the taskbar directly. From
+Windows 11 22H2 the taskbar is drawn inside Explorer, so the app has to place a
+small part of itself there, through Windows' own XAML diagnostics interface.
+This is off until you allow it on the Taskbar page. The app turns it off by
+itself if Explorer stops twice soon after it connected, and puts Windows' own
+taskbar back when you turn the look off or quit. Some antivirus programs may
+warn about a program working inside Explorer. It has been checked on Windows 11
+build 26300; on other builds the app asks first.
 
 ## Requirements
 
