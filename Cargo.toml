@@ -6,6 +6,7 @@ members = [
     "crates/platform-windows",
     "crates/core-app",
     "settings-ui/src-tauri",
+    "tools/make-defaults",
 ]
 exclude = ["prototype"]
 

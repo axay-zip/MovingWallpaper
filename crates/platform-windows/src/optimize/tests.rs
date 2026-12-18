@@ -131,6 +131,25 @@ fn original_bytes_unchanged() {
 }
 
 #[test]
+fn a_copy_never_has_more_bits_than_its_original() {
+    // 1080p at 30 fps would get 6.2 Mbit/s; an original of 4.5 Mbit/s caps it.
+    assert_eq!(
+        copy_bitrate((1920, 1080, 30.0), Some(4_500_000.0)),
+        4_500_000.0
+    );
+    assert_eq!(
+        copy_bitrate((1920, 1080, 30.0), None),
+        1920.0 * 1080.0 * 30.0 * 0.1
+    );
+    assert_eq!(
+        copy_bitrate((1920, 1080, 30.0), Some(90_000_000.0)),
+        1920.0 * 1080.0 * 30.0 * 0.1
+    );
+    // A nearly empty original: the encoder's floor.
+    assert_eq!(copy_bitrate((320, 180, 15.0), Some(13_000.0)), 100_000.0);
+}
+
+#[test]
 fn cancel_leaves_no_file() {
     let folder = tempfile::tempdir().unwrap();
     let src = clip(&folder);

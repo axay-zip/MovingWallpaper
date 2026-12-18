@@ -30,6 +30,8 @@ const SECOND: f64 = 10_000_000.0;
 const BITS_PER_PIXEL: f64 = 0.1;
 const MIN_BITRATE: f64 = 2_000_000.0;
 const MAX_BITRATE: f64 = 50_000_000.0;
+/// Below this an encoder may refuse to start.
+const FLOOR_BITRATE: f64 = 100_000.0;
 /// Room left on the disk beyond the copy's expected size.
 const SPARE_BYTES: u64 = 64 << 20;
 
@@ -100,6 +102,16 @@ pub fn can_encode() -> bool {
     ok && count > 0
 }
 
+/// Bits per second for a copy of this size, given the original's. Never
+/// more than the original has, since a copy cannot look better than its
+/// source and a smaller copy should not be a larger file, except below the
+/// encoder's floor.
+pub(crate) fn copy_bitrate(t: (u32, u32, f32), source: Option<f64>) -> f64 {
+    let wanted = f64::from(t.0) * f64::from(t.1) * f64::from(t.2) * BITS_PER_PIXEL;
+    let usual = wanted.clamp(MIN_BITRATE, MAX_BITRATE);
+    source.map_or(usual, |s| usual.min(s)).max(FLOOR_BITRATE)
+}
+
 /// Makes the copy `dst` of `src` at `t` (width, height, frames per second).
 /// `progress` hears 0 to 100; `cancel` stops it within a frame.
 pub fn optimize(
@@ -150,8 +162,10 @@ pub(crate) fn optimize_with(
         let _runtime = MediaRuntime::start().map_err(|e| Failure::from(e).text)?;
         let reader = open_reader(src, width, height).map_err(|f| f.text)?;
         let duration = duration(&reader);
-        let bitrate = (f64::from(width) * f64::from(height) * f64::from(fps) * BITS_PER_PIXEL)
-            .clamp(MIN_BITRATE, MAX_BITRATE);
+        let source = duration
+            .filter(|d| *d > 0)
+            .map(|d| media.file_bytes as f64 * 8.0 / (d as f64 / SECOND));
+        let bitrate = copy_bitrate((width, height, fps), source);
         let expected = (bitrate / 8.0 * duration.unwrap_or(0) as f64 / SECOND) as u64;
         let folder = dst.parent().unwrap_or(Path::new("."));
         if free(folder).is_some_and(|f| f < expected.saturating_add(SPARE_BYTES)) {
