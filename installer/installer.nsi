@@ -79,6 +79,10 @@ VIAddVersionKey "LegalCopyright" "MIT licence"
   nsExec::Exec 'taskkill /IM "${WINDOW}"'
   Pop $0
   Sleep 1500
+  ; A window whose app is gone may not close when asked, and would keep its
+  ; file locked. It holds nothing unsaved: every change is saved at once.
+  nsExec::Exec 'taskkill /F /IM "${WINDOW}"'
+  Pop $0
 !macroend
 
 Section "Install"
