@@ -48,7 +48,7 @@ use windows_core::{
     BOOL, GUID, HRESULT, IUnknown, IUnknownImpl, Interface, PCWSTR, Ref, implement, w,
 };
 
-use state::{Bars, Step};
+use state::{Bars, Flood, Step};
 use winrt::{IDependencyObject, Original, Painter, Tree};
 use xamlom::{
     IVisualTreeService, IVisualTreeServiceCallback, IVisualTreeServiceCallback_Impl,
@@ -72,6 +72,13 @@ thread_local! {
     static BARS: RefCell<Bars<IDependencyObject, Original>> = RefCell::new(Bars::default());
     static PAINTER: RefCell<Option<Painter>> = const { RefCell::new(None) };
     static WALKED: Cell<bool> = const { Cell::new(false) };
+    /// Set while this part changes a Fill, so its own changes are not
+    /// mistaken for Explorer's.
+    static APPLYING: Cell<bool> = const { Cell::new(false) };
+    /// Elements whose Fill Explorer changed, to paint over shortly.
+    static PENDING: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    static REAPPLY_DUE: Cell<bool> = const { Cell::new(false) };
+    static FLOOD: RefCell<Flood> = RefCell::new(Flood::default());
 }
 
 /// Opt-in log for finding problems: written only when a file named
@@ -268,11 +275,72 @@ fn walk_from(from: IDependencyObject) {
         let Some(handle) = xamlom::handle_of(&diag, &element) else {
             continue;
         };
-        BARS.with(|b| {
-            if let Ok(mut b) = b.try_borrow_mut() {
-                b.add(handle, element, part);
-            }
+        let added = BARS.with(|b| {
+            b.try_borrow_mut()
+                .is_ok_and(|mut b| b.add(handle, element.clone(), part))
         });
+        if added {
+            watch(&element, handle);
+        }
+    }
+}
+
+/// Follows every change of an element's Fill, so a look Explorer replaces
+/// (for example when the taskbar is clicked) is put back.
+fn watch(element: &IDependencyObject, handle: u64) {
+    let watching = with_painter(|p| p.watch(element, handle)).unwrap_or(false);
+    log(&format!("watch {handle:#x}: {watching}"));
+}
+
+/// XAML says an element's Fill changed. Changes made by this part are
+/// ignored; Explorer's are painted over once XAML has finished the change.
+pub(crate) fn fill_changed(handle: u64) {
+    if APPLYING.get() {
+        return;
+    }
+    PENDING.with(|p| {
+        if let Ok(mut p) = p.try_borrow_mut()
+            && !p.contains(&handle)
+        {
+            p.push(handle);
+        }
+    });
+    if !REAPPLY_DUE.replace(true) {
+        unsafe { SetTimer(None, 0, 1, Some(reapply)) };
+    }
+}
+
+unsafe extern "system" fn reapply(_: HWND, _: u32, id: usize, _: u32) {
+    let _ = unsafe { KillTimer(None, id) };
+    REAPPLY_DUE.set(false);
+    let handles = PENDING.with(|p| {
+        p.try_borrow_mut()
+            .map(|mut p| std::mem::take(&mut *p))
+            .unwrap_or_default()
+    });
+    for handle in handles {
+        let now_ms = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        if !FLOOD.with(|f| f.try_borrow_mut().is_ok_and(|mut f| f.allow(now_ms))) {
+            log("Explorer keeps changing the taskbar back: no longer putting the look back");
+            return;
+        }
+        let Some(element) = BARS.with(|b| b.try_borrow().ok().and_then(|b| b.element(handle)))
+        else {
+            continue;
+        };
+        let Some(now) = with_painter(|p| p.read(&element)).flatten() else {
+            continue;
+        };
+        let step = BARS.with(|b| {
+            b.try_borrow_mut()
+                .ok()
+                .and_then(|mut b| b.explorer_changed(handle, now, last()))
+        });
+        log(&format!(
+            "Explorer changed {handle:#x}; painting over: {}",
+            step.is_some()
+        ));
+        run(step.into_iter().collect());
     }
 }
 
@@ -308,7 +376,9 @@ fn run(steps: Vec<Step<IDependencyObject, Original>>) {
                     None => with_painter(|p| p.read(&element)).flatten(),
                 };
                 let Some(original) = original else { continue };
+                APPLYING.set(true);
                 let done = with_painter(|p| p.paint(&element, paint)).is_some_and(|hr| hr.is_ok());
+                APPLYING.set(false);
                 if done {
                     set_original(handle, Some(original));
                 }
@@ -318,7 +388,11 @@ fn run(steps: Vec<Step<IDependencyObject, Original>>) {
                 element,
                 original,
             } => {
-                if with_painter(|p| p.restore(&element, &original)).is_some_and(|hr| hr.is_ok()) {
+                APPLYING.set(true);
+                let done =
+                    with_painter(|p| p.restore(&element, &original)).is_some_and(|hr| hr.is_ok());
+                APPLYING.set(false);
+                if done {
                     set_original(handle, None);
                 }
             }
@@ -363,9 +437,10 @@ fn on_tree_change(element: &VisualElement, mutation: i32) {
                 Some(part) => {
                     let added = BARS.with(|b| {
                         b.try_borrow_mut()
-                            .is_ok_and(|mut b| b.add(element.handle, object, part))
+                            .is_ok_and(|mut b| b.add(element.handle, object.clone(), part))
                     });
                     if added {
+                        watch(&object, element.handle);
                         let step = BARS.with(|b| {
                             b.try_borrow()
                                 .ok()

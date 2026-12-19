@@ -9,8 +9,9 @@
 use std::ffi::c_void;
 
 use engine::taskbar::Paint;
+use windows::Win32::System::Com::{IAgileObject, IAgileObject_Impl};
 use windows::Win32::System::WinRT::RoGetActivationFactory;
-use windows_core::{HRESULT, HSTRING, IInspectable, IUnknown, Interface, interface};
+use windows_core::{HRESULT, HSTRING, IInspectable, IUnknown, Interface, implement, interface};
 
 #[interface("e75758c4-d25d-4b1d-971f-596f17f12baa")]
 pub unsafe trait IVisualTreeHelperStatics: IUnknown {
@@ -36,6 +37,41 @@ pub unsafe trait IDependencyObject: IUnknown {
     fn ClearValue(&self, dp: *mut c_void) -> HRESULT;
     fn ReadLocalValue(&self, dp: *mut c_void, out: *mut *mut c_void) -> HRESULT;
 }
+
+#[interface("29fed85d-3d22-43a1-add0-17027c08b212")]
+pub unsafe trait IDependencyObject2: IUnknown {
+    fn GetIids(&self) -> HRESULT;
+    fn GetRuntimeClassName(&self) -> HRESULT;
+    fn GetTrustLevel(&self) -> HRESULT;
+    fn RegisterPropertyChangedCallback(
+        &self,
+        dp: *mut c_void,
+        callback: *mut c_void,
+        token: *mut i64,
+    ) -> HRESULT;
+    fn UnregisterPropertyChangedCallback(&self, dp: *mut c_void, token: i64) -> HRESULT;
+}
+
+/// The `DependencyPropertyChangedCallback` delegate.
+#[interface("45883d16-27bf-4bc1-ac26-94c1601f3a49")]
+pub unsafe trait IDependencyPropertyChangedCallback: IUnknown {
+    fn Invoke(&self, sender: *mut c_void, dp: *mut c_void) -> HRESULT;
+}
+
+/// Tells the part when an element's Fill changed, whoever changed it.
+#[implement(IDependencyPropertyChangedCallback, IAgileObject)]
+struct FillChanged {
+    handle: u64,
+}
+
+impl IDependencyPropertyChangedCallback_Impl for FillChanged_Impl {
+    unsafe fn Invoke(&self, _sender: *mut c_void, _dp: *mut c_void) -> HRESULT {
+        crate::fill_changed(self.handle);
+        HRESULT(0)
+    }
+}
+
+impl IAgileObject_Impl for FillChanged_Impl {}
 
 #[interface("49e5f28f-8259-4d5c-aae0-83d56dbb68d9")]
 pub unsafe trait IDependencyPropertyStatics: IUnknown {
@@ -299,6 +335,19 @@ impl Painter {
             solid: factory("Windows.UI.Xaml.Media.SolidColorBrush").ok()?,
             acrylic: factory("Windows.UI.Xaml.Media.AcrylicBrush").ok()?,
         })
+    }
+
+    /// Asks XAML to report every change of this element's Fill.
+    pub fn watch(&self, e: &IDependencyObject, handle: u64) -> bool {
+        let Ok(e2) = e.cast::<IDependencyObject2>() else {
+            return false;
+        };
+        let callback: IDependencyPropertyChangedCallback = FillChanged { handle }.into();
+        let mut token = 0i64;
+        unsafe {
+            e2.RegisterPropertyChangedCallback(self.fill.as_raw(), callback.as_raw(), &mut token)
+        }
+        .is_ok()
     }
 
     pub fn read(&self, e: &IDependencyObject) -> Option<Original> {

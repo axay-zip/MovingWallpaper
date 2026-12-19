@@ -86,6 +86,13 @@ impl<E: Clone, O: Clone> Bars<E, O> {
         }
     }
 
+    pub fn element(&self, handle: u64) -> Option<E> {
+        self.items
+            .iter()
+            .find(|i| i.handle == handle)
+            .map(|i| i.element.clone())
+    }
+
     /// How many elements show something other than Windows' own value.
     pub fn changed(&self) -> usize {
         self.items.iter().filter(|i| i.original.is_some()).count()
@@ -106,6 +113,57 @@ fn step<E: Clone, O: Clone>(i: &Item<E, O>, command: Command) -> Option<Step<E, 
             original: original.clone(),
         }),
         (None, None) => None,
+    }
+}
+
+impl<E: Clone, O: Clone> Bars<E, O> {
+    /// Explorer set a new value on an element. If the element shows our
+    /// look, Explorer's value becomes the one to put back later, and the
+    /// look is painted again; otherwise Windows' own value is showing anyway.
+    pub fn explorer_changed(
+        &mut self,
+        handle: u64,
+        now: O,
+        command: Command,
+    ) -> Option<Step<E, O>> {
+        let item = self.items.iter_mut().find(|i| i.handle == handle)?;
+        item.original.as_ref()?;
+        let paint = paint_for(item.part, command)?;
+        item.original = Some(now.clone());
+        Some(Step::Paint {
+            handle,
+            element: item.element.clone(),
+            paint,
+            original: Some(now),
+        })
+    }
+}
+
+/// Stops re-applying if Explorer keeps changing the colour back, so the two
+/// can never fight in a tight loop.
+#[derive(Debug, Default)]
+pub struct Flood {
+    times: Vec<u64>,
+    stopped: bool,
+}
+
+impl Flood {
+    pub const LIMIT: usize = 20;
+    pub const WINDOW_MS: u64 = 1000;
+
+    /// True if one more re-apply is allowed now.
+    pub fn allow(&mut self, now_ms: u64) -> bool {
+        if self.stopped {
+            return false;
+        }
+        self.times
+            .retain(|t| now_ms.saturating_sub(*t) < Self::WINDOW_MS);
+        if self.times.len() >= Self::LIMIT {
+            self.stopped = true;
+            return false;
+        }
+        self.times.push(now_ms);
+        true
     }
 }
 
@@ -230,6 +288,61 @@ mod tests {
         );
         assert_eq!(b.plan_one(3, Command::RESTORE), None);
         assert_eq!(b.plan_one(9, clear()), None);
+    }
+
+    #[test]
+    fn explorer_change_on_a_painted_element_is_kept_and_painted_over() {
+        let mut b = two();
+        b.set_original(1, Some("old bar brush"));
+        let step = b.explorer_changed(1, "active bar brush", clear());
+        assert_eq!(
+            step,
+            Some(Step::Paint {
+                handle: 1,
+                element: "fill",
+                paint: Paint::Solid(0),
+                original: Some("active bar brush")
+            })
+        );
+        assert_eq!(
+            b.plan(Command::RESTORE),
+            vec![Step::Restore {
+                handle: 1,
+                element: "fill",
+                original: "active bar brush"
+            }],
+            "the newest Windows value is what comes back"
+        );
+    }
+
+    #[test]
+    fn explorer_change_while_windows_look_shows_is_left_alone() {
+        let mut b = two();
+        assert_eq!(b.explorer_changed(1, "active bar brush", clear()), None);
+        assert_eq!(b.explorer_changed(9, "unknown", clear()), None);
+    }
+
+    #[test]
+    fn explorer_change_after_restore_command_is_left_alone() {
+        let mut b = two();
+        b.set_original(1, Some("old"));
+        assert_eq!(b.explorer_changed(1, "new", Command::RESTORE), None);
+    }
+
+    #[test]
+    fn flood_allows_normal_changes() {
+        let mut f = Flood::default();
+        for i in 0..10 {
+            assert!(f.allow(i * 500), "one change every half second is fine");
+        }
+    }
+
+    #[test]
+    fn flood_stops_a_tight_loop_for_good() {
+        let mut f = Flood::default();
+        let allowed = (0..50).filter(|i| f.allow(*i)).count();
+        assert_eq!(allowed, Flood::LIMIT);
+        assert!(!f.allow(10_000), "stays stopped");
     }
 
     #[test]
