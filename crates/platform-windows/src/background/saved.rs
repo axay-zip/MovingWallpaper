@@ -225,8 +225,10 @@ impl Saved {
     /// They are only forgotten if it is certain that no display and no virtual
     /// desktop shows a still of ours, and otherwise this returns false. The
     /// displays that are not connected may show one, so they keep theirs.
-    pub fn forget(&mut self, seen: &Seen) -> bool {
-        let certain = seen.knows_all_desktops() && !self.is_up(seen);
+    /// `same_everywhere`: the person said every desktop shows the same
+    /// background, so a desktop without its own follows the main one.
+    pub fn forget(&mut self, seen: &Seen, same_everywhere: bool) -> bool {
+        let certain = (same_everywhere || seen.knows_all_desktops()) && !self.is_up(seen);
         if certain && !self.position_failed {
             let now = &seen.now.per_display;
             self.originals.retain(|o| !now.contains_key(&o.display));

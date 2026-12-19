@@ -49,6 +49,7 @@ export interface Settings {
   /** Display id to wallpaper id. */
   assigned: Record<string, number>
   wallpaper_on: boolean
+  same_background_everywhere: boolean
   taskbar: TaskbarSettings
 }
 
@@ -175,6 +176,7 @@ export type SettingsPatch = Partial<{
   always_pause_for: string[]
   sound_display: string | null
   wallpaper_on: boolean
+  same_background_everywhere: boolean
   taskbar: TaskbarSettings
 }>
 

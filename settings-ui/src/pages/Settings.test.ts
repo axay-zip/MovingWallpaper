@@ -22,6 +22,22 @@ describe('Settings', () => {
     expect(bridge.requests).toEqual([{ type: 'set_settings', data: { theme: 'dark' } }])
   })
 
+  it('same_background_switch_sends_patch', async () => {
+    const core = mockState()
+    const bridge = mockBridge({ reachable: true, state: core })
+    show(Settings, { bridge, core, onstate: () => {} })
+    control('My virtual desktops all show the same background').click()
+    await settle()
+    expect(bridge.requests).toEqual([{ type: 'set_settings', data: { same_background_everywhere: true } }])
+  })
+
+  it('same_background_switch_hidden_without_stills', () => {
+    const core = mockState()
+    core.settings.set_still = false
+    show(Settings, { bridge: mockBridge({ reachable: true, state: core }), core, onstate: () => {} })
+    expect(() => control('My virtual desktops all show the same background')).toThrow()
+  })
+
   it('shows the version and the open-source notices', () => {
     const core = mockState()
     show(Settings, { bridge: mockBridge({ reachable: true, state: core }), core, onstate: () => {} })

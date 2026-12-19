@@ -58,6 +58,9 @@ pub struct Settings {
     pub assigned: BTreeMap<String, u64>,
     /// The moving wallpaper itself; off leaves only the taskbar look.
     pub wallpaper_on: bool,
+    /// Every virtual desktop shows the same background, so the still may be
+    /// used while there are several.
+    pub same_background_everywhere: bool,
     pub taskbar: TaskbarSettings,
 }
 
@@ -79,6 +82,7 @@ impl Default for Settings {
             library: Vec::new(),
             assigned: BTreeMap::new(),
             wallpaper_on: true,
+            same_background_everywhere: false,
             taskbar: TaskbarSettings::default(),
         }
     }
@@ -246,6 +250,7 @@ mod tests {
         };
         assert_eq!(s.theme, Theme::Dark);
         assert!(s.wallpaper_on);
+        assert!(!s.same_background_everywhere);
         assert!(!s.taskbar.on);
         assert!(!s.taskbar.explorer_part);
         assert_eq!(s.taskbar.desktop.look, crate::taskbar::Look::Clear);

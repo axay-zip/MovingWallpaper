@@ -99,6 +99,7 @@
       "pause_full_screen": true,
       "pause_on_battery": false,
       "quality": "balanced",
+      "same_background_everywhere": false,
       "set_still": true,
       "sound_display": "d1",
       "spread": "separate",

@@ -666,6 +666,41 @@ fn different_virtual_desktops_are_refused_before_anything_is_saved() {
 }
 
 #[test]
+fn same_background_everywhere_allows_a_still_with_virtual_desktops() {
+    for changes_all in [false, true] {
+        let setup = with_desktops(changes_all, &["a-own.jpg", "b-own.jpg"]);
+        setup.world.borrow_mut().desktops[1] = None; // follows Windows' main background
+        let mut background = setup.start();
+        background.set_same_everywhere(true);
+        background
+            .set_still(A, &setup.file("still.jpg"))
+            .expect("the person said all desktops are the same");
+        assert!(
+            setup
+                .on_desktop(0)
+                .is_some_and(|p| p != setup.file("a-own.jpg"))
+        );
+        background.restore().unwrap();
+        assert_eq!(setup.on_desktop(0), Some(setup.file("a-own.jpg")));
+    }
+}
+
+#[test]
+fn same_background_everywhere_is_off_by_default() {
+    let setup = with_desktops(false, &["a-own.jpg", "b-own.jpg"]);
+    let mut background = setup.start();
+    assert_eq!(
+        background.set_still(A, &setup.file("still.jpg")),
+        Err(StillError::VirtualDesktops)
+    );
+    background.set_same_everywhere(false);
+    assert_eq!(
+        background.set_still(A, &setup.file("still.jpg")),
+        Err(StillError::VirtualDesktops)
+    );
+}
+
+#[test]
 fn virtual_desktops_are_checked_at_every_still() {
     for changes_all in [false, true] {
         let setup = with_desktops(changes_all, &["a-own.jpg", "a-own.jpg"]);

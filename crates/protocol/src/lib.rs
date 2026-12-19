@@ -151,6 +151,8 @@ pub struct SettingsPatch {
     pub sound_display: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wallpaper_on: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub same_background_everywhere: Option<bool>,
     /// The whole taskbar section; the window always sends all of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taskbar: Option<TaskbarSettings>,

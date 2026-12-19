@@ -28,6 +28,7 @@ export function mockState(): State {
       ],
       assigned: { 'display-1': 1 },
       wallpaper_on: true,
+      same_background_everywhere: false,
       taskbar: {
         on: false,
         explorer_part: false,

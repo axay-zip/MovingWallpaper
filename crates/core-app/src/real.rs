@@ -656,6 +656,12 @@ impl Platform for Real {
         platform_windows::taskbar::send_command(c);
     }
 
+    fn set_same_everywhere(&mut self, on: bool) {
+        if let Ok(mut b) = self.background.lock() {
+            b.set_same_everywhere(on);
+        }
+    }
+
     fn nudge_taskbar(&mut self) {
         if let Err(e) = platform_windows::taskbar::nudge(self.hwnd) {
             tracing::warn!("could not nudge the taskbar: {e}");

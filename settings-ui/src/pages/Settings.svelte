@@ -48,6 +48,22 @@
         </span>
       </span>
     </label>
+    {#if editor.s.set_still}
+      <label class="choice sub">
+        <input
+          type="checkbox"
+          checked={editor.s.same_background_everywhere}
+          onchange={(e) => editor.set('same_background_everywhere', e.currentTarget.checked)}
+        />
+        <span>
+          <span class="label">My virtual desktops all show the same background</span>
+          <span class="note">
+            Lets the app use the still picture while you have more than one virtual desktop. A desktop given its own
+            picture in Task View may keep it.
+          </span>
+        </span>
+      </label>
+    {/if}
     {#if editor.s.set_still && core.still_note}
       <p class="warning">{core.still_note}</p>
     {/if}
@@ -66,6 +82,10 @@
 </div>
 
 <style>
+  .sub {
+    margin: 10px 0 0 28px;
+  }
+
   .warning {
     margin: 8px 0 0 28px;
     padding: 8px 12px;

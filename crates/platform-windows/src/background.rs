@@ -185,6 +185,9 @@ pub struct Background<B: Backend> {
     dir: PathBuf,
     /// `None` if there is a saved file that cannot be read.
     saved: Option<Saved>,
+    /// The person said every virtual desktop shows the same background, so
+    /// desktops are not compared before a still.
+    same_everywhere: bool,
 }
 
 impl<B: Backend> Background<B> {
@@ -201,7 +204,13 @@ impl<B: Backend> Background<B> {
             backend,
             dir,
             saved,
+            same_everywhere: false,
         }
+    }
+
+    /// The person's choice that all virtual desktops show the same background.
+    pub fn set_same_everywhere(&mut self, on: bool) {
+        self.same_everywhere = on;
     }
 
     /// Looks at everything anew. The displays come last, because what they
@@ -325,7 +334,7 @@ impl<B: Backend> Background<B> {
         let desktops = seen.desktops.as_ref();
         let desktops: Option<Vec<_>> =
             desktops.map(|list| list.iter().map(without_still).collect());
-        if desktops_agree(desktops.as_deref(), &own) {
+        if self.same_everywhere || desktops_agree(desktops.as_deref(), &own) {
             Ok(())
         } else {
             Err(StillError::VirtualDesktops)
@@ -502,7 +511,7 @@ impl<B: Backend> Background<B> {
             own.is_some_and(|own| own.unsure && !own.is(current))
         });
         let nothing = next.originals.is_empty() && after.stills().next().is_none();
-        if next.forget(&after) {
+        if next.forget(&after, self.same_everywhere) {
             if others_changed(&before, &after) {
                 problem.get_or_insert(system(OTHERS_CHANGED));
             }

@@ -29,6 +29,7 @@ enum Call {
     Attach,
     Command(Command),
     Nudge,
+    SameEverywhere(bool),
 }
 
 struct Fake {
@@ -256,6 +257,9 @@ impl Platform for Fake {
     }
     fn nudge_taskbar(&mut self) {
         self.calls.push(Call::Nudge);
+    }
+    fn set_same_everywhere(&mut self, on: bool) {
+        self.calls.push(Call::SameEverywhere(on));
     }
 }
 
@@ -1649,5 +1653,33 @@ fn a_refused_still_is_asked_for_again_a_minute_later() {
         still_asks(&c, "A"),
         2,
         "a still that is set is not asked for again"
+    );
+}
+
+#[test]
+fn same_background_everywhere_reaches_the_platform_at_launch() {
+    let d = display("A", 0, true);
+    let mut s = playing_settings(std::slice::from_ref(&d));
+    s.same_background_everywhere = true;
+    let mut c = controller(s, vec![d]);
+    c.launch(Launch::Background, None);
+    assert!(c.platform.calls.contains(&Call::SameEverywhere(true)));
+}
+
+#[test]
+fn turning_same_background_on_asks_for_a_refused_still_at_once() {
+    let d = display("A", 0, true);
+    let mut c = controller(playing_settings(std::slice::from_ref(&d)), vec![d]);
+    c.launch(Launch::Background, None);
+    c.still_done("A", 1, Err("virtual desktops".into()));
+    c.request(Request::SetSettings(SettingsPatch {
+        same_background_everywhere: Some(true),
+        ..SettingsPatch::default()
+    }));
+    assert!(c.platform.calls.contains(&Call::SameEverywhere(true)));
+    assert_eq!(
+        still_asks(&c, "A"),
+        2,
+        "no minute's wait after the person's choice"
     );
 }

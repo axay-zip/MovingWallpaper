@@ -114,6 +114,8 @@ pub trait Platform {
     fn taskbar_command(&mut self, c: Command);
     /// Makes the taskbar change once, so the Explorer part can find it.
     fn nudge_taskbar(&mut self);
+    /// The person's choice that every virtual desktop shows the same background.
+    fn set_same_everywhere(&mut self, on: bool);
 }
 
 const NEEDS_TWO_LOSSES: &str = "Explorer stopped twice soon after the app connected to it, \
@@ -374,6 +376,8 @@ impl<P: Platform> Controller<P> {
     pub fn launch(&mut self, how: Launch, crashed: Option<String>) {
         self.platform
             .set_start_with_computer(self.settings.start_with_computer);
+        self.platform
+            .set_same_everywhere(self.settings.same_background_everywhere);
         if let Some(reason) = crashed {
             self.paused_by_user = true;
             self.safe_mode = true;
@@ -1312,6 +1316,14 @@ impl<P: Platform> Controller<P> {
                 }
             }
             s.taskbar = v;
+        }
+        if let Some(v) = p.same_background_everywhere {
+            s.same_background_everywhere = v;
+            self.platform.set_same_everywhere(v);
+            if v {
+                // Stills refused because of the desktops may be set now.
+                self.stills.retain(|_, still| still.refused_at.is_none());
+            }
         }
         if let Some(v) = p.wallpaper_on {
             s.wallpaper_on = v;
