@@ -158,7 +158,13 @@ struct Still {
     wallpaper: u64,
     /// Set once the still is on the background.
     ready: bool,
+    /// When Windows last refused it; it is asked for again a while later,
+    /// as the reason (such as a second virtual desktop) may have gone.
+    refused_at: Option<u64>,
 }
+
+/// How long after a refused still it is asked for again.
+const STILL_RETRY_MS: u64 = 60_000;
 
 struct Running {
     key: Key,
@@ -259,7 +265,10 @@ impl<P: Platform> Controller<P> {
     pub fn still_done(&mut self, display: &str, wallpaper: u64, result: Result<(), String>) {
         let ok = result.is_ok();
         match self.stills.get_mut(display) {
-            Some(s) if s.wallpaper == wallpaper => s.ready = ok,
+            Some(s) if s.wallpaper == wallpaper => {
+                s.ready = ok;
+                s.refused_at = (!ok).then(|| self.platform.now_ms());
+            }
             // An answer for a still that was replaced since.
             _ => return,
         }
@@ -1005,13 +1014,20 @@ impl<P: Platform> Controller<P> {
         if !self.settings.set_still {
             return;
         }
+        let now = self.platform.now_ms();
         for d in displays {
-            if self.stills.get(d).is_none_or(|s| s.wallpaper != id) {
+            let due = self.stills.get(d).is_none_or(|s| {
+                s.wallpaper != id
+                    || s.refused_at
+                        .is_some_and(|t| now.saturating_sub(t) >= STILL_RETRY_MS)
+            });
+            if due {
                 self.stills.insert(
                     d.clone(),
                     Still {
                         wallpaper: id,
                         ready: false,
+                        refused_at: None,
                     },
                 );
                 self.platform.set_still(d, id, path);

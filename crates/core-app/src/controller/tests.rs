@@ -1620,3 +1620,34 @@ fn taskbar_look_off_lets_a_covered_wallpaper_go() {
     advance(&mut c, 11_100);
     assert!(c.platform.calls.contains(&Call::End(1)));
 }
+
+fn still_asks(c: &Controller<Fake>, display: &str) -> usize {
+    c.platform
+        .calls
+        .iter()
+        .filter(|x| **x == Call::Still(display.into()))
+        .count()
+}
+
+#[test]
+fn a_refused_still_is_asked_for_again_a_minute_later() {
+    let d = display("A", 0, true);
+    let mut c = controller(playing_settings(std::slice::from_ref(&d)), vec![d]);
+    c.launch(Launch::Background, None);
+    assert_eq!(still_asks(&c, "A"), 1);
+    c.still_done("A", 1, Err("Windows has virtual desktops".into()));
+    c.platform.now.set(c.platform.now.get() + 30_000);
+    c.windows_changed();
+    assert_eq!(still_asks(&c, "A"), 1, "not before a minute");
+    c.platform.now.set(c.platform.now.get() + 31_000);
+    c.windows_changed();
+    assert_eq!(still_asks(&c, "A"), 2, "after a minute, at the next change");
+    c.still_done("A", 1, Ok(()));
+    c.platform.now.set(c.platform.now.get() + 120_000);
+    c.windows_changed();
+    assert_eq!(
+        still_asks(&c, "A"),
+        2,
+        "a still that is set is not asked for again"
+    );
+}
