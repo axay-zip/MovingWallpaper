@@ -1539,3 +1539,84 @@ fn no_nudge_once_the_look_shows() {
     c.part_status(0, PartStatus::Ready as isize);
     assert!(!c.platform.taskbar_calls().contains(&&Call::Nudge));
 }
+
+// --- Wallpaper under a see-through taskbar ----------------------------------
+
+/// A display whose taskbar takes the bottom 40 pixels.
+fn display_with_taskbar() -> Display {
+    let mut d = display("A", 0, true);
+    d.work_area.bottom = 1040;
+    d
+}
+
+fn covered_with_taskbar(look: Look, color: u32) -> Controller<Fake> {
+    let d = display_with_taskbar();
+    let mut s = playing_settings(std::slice::from_ref(&d));
+    s.taskbar = TaskbarSettings {
+        on: true,
+        desktop: Appearance {
+            look,
+            color,
+            line: true,
+        },
+        ..TaskbarSettings::default()
+    };
+    let mut c = controller(s, vec![d.clone()]);
+    c.launch(Launch::Background, None);
+    c.platform.windows = vec![full(&d)];
+    c.windows_changed();
+    advance(&mut c, 11_100);
+    c
+}
+
+#[test]
+fn see_through_taskbar_keeps_a_covered_wallpaper_showing() {
+    let c = covered_with_taskbar(Look::Clear, 0);
+    assert!(c.platform.calls.contains(&Call::Hold(1)), "paused");
+    assert!(
+        !c.platform.calls.contains(&Call::End(1)),
+        "but its picture stays under the taskbar"
+    );
+    assert!(!c.platform.calls.contains(&Call::Hide("A".into())));
+    assert_eq!(c.state().paused.get("A"), Some(&Reason::Covered));
+}
+
+#[test]
+fn frosted_taskbar_counts_as_see_through() {
+    let c = covered_with_taskbar(Look::Acrylic, 0x4000_0000);
+    assert!(!c.platform.calls.contains(&Call::End(1)));
+}
+
+#[test]
+fn solid_taskbar_lets_a_covered_wallpaper_go() {
+    let c = covered_with_taskbar(Look::Opaque, 0xFF20_50A0);
+    assert!(c.platform.calls.contains(&Call::End(1)));
+    let c = covered_with_taskbar(Look::Clear, 0xFF20_50A0);
+    assert!(
+        c.platform.calls.contains(&Call::End(1)),
+        "a fully coloured clear look hides the desktop"
+    );
+}
+
+#[test]
+fn full_screen_app_covers_the_taskbar_too() {
+    let d = display_with_taskbar();
+    let mut c = covered_with_taskbar(Look::Clear, 0);
+    let mut game = full(&d);
+    game.area = d.area;
+    c.platform.windows = vec![game];
+    c.windows_changed();
+    advance(&mut c, 11_100);
+    assert!(c.platform.calls.contains(&Call::End(1)));
+}
+
+#[test]
+fn taskbar_look_off_lets_a_covered_wallpaper_go() {
+    let d = display_with_taskbar();
+    let mut c = controller(playing_settings(std::slice::from_ref(&d)), vec![d.clone()]);
+    c.launch(Launch::Background, None);
+    c.platform.windows = vec![full(&d)];
+    c.windows_changed();
+    advance(&mut c, 11_100);
+    assert!(c.platform.calls.contains(&Call::End(1)));
+}

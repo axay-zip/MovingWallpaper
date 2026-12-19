@@ -162,6 +162,23 @@ pub fn decide(
     Decision::Play
 }
 
+/// Whether part of the display outside its work area (where the taskbar
+/// sits) is still uncovered. With a see-through taskbar look, the wallpaper
+/// shows there even when windows cover the whole work area.
+pub fn taskbar_strip_shows(area: Area, work_area: Area, windows: &[AppWindow]) -> bool {
+    let mut strip = subtract(area, work_area);
+    for w in windows
+        .iter()
+        .filter(|w| !w.ours && !w.minimized && !w.cloaked && !w.transparent)
+    {
+        strip = strip
+            .into_iter()
+            .flat_map(|a| subtract(a, w.area))
+            .collect();
+    }
+    !strip.is_empty()
+}
+
 /// How long a decision must hold before it takes effect.
 pub const SETTLE_MS: u64 = 500;
 /// Time between holding the last frame and freeing memory.
@@ -393,6 +410,54 @@ mod tests {
             transparent: false,
             ours: false,
         }
+    }
+
+    const AREA: Area = Area {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+
+    #[test]
+    fn maximised_window_leaves_the_taskbar_strip() {
+        assert!(taskbar_strip_shows(AREA, WORK, &[win(-8, -8, 1928, 1048)]));
+        assert!(taskbar_strip_shows(AREA, WORK, &[]));
+    }
+
+    #[test]
+    fn full_screen_window_covers_the_strip_too() {
+        assert!(!taskbar_strip_shows(AREA, WORK, &[win(0, 0, 1920, 1080)]));
+    }
+
+    #[test]
+    fn no_strip_without_a_taskbar() {
+        assert!(
+            !taskbar_strip_shows(WORK, WORK, &[]),
+            "work area is the whole display"
+        );
+    }
+
+    #[test]
+    fn hidden_windows_do_not_cover_the_strip() {
+        let mut full = win(0, 0, 1920, 1080);
+        full.minimized = true;
+        let mut overlay = win(0, 0, 1920, 1080);
+        overlay.transparent = true;
+        let mut ours = win(0, 0, 1920, 1080);
+        ours.ours = true;
+        assert!(taskbar_strip_shows(AREA, WORK, &[full, overlay, ours]));
+    }
+
+    #[test]
+    fn taskbar_on_the_left() {
+        let work = Area { left: 48, ..AREA };
+        assert!(taskbar_strip_shows(AREA, work, &[win(48, 0, 1920, 1080)]));
+        assert!(!taskbar_strip_shows(
+            AREA,
+            work,
+            &[win(0, 0, 60, 1080), win(48, 0, 1920, 1080)]
+        ));
     }
 
     fn run(windows: &[AppWindow]) -> Decision {

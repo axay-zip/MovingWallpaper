@@ -10,7 +10,9 @@ use engine::estimate::{Limits, Screen, Verdict};
 use engine::explorer::{Guard, GuardStep};
 use engine::fit::{Shape, nearest_shape};
 use engine::library::{Fit, Wallpaper};
-use engine::pause::{AppWindow, Area, Computer, Decision, Machine, Reason, Step, decide};
+use engine::pause::{
+    AppWindow, Area, Computer, Decision, Machine, Reason, Step, decide, taskbar_strip_shows,
+};
 use engine::settings::{Quality, Settings, Spread};
 use engine::taskbar::{
     Appearance, Command, Look, Method, PartStatus, Special, appearance_for, combined, method_for,
@@ -602,14 +604,30 @@ impl<P: Platform> Controller<P> {
         }
         let now = self.platform.now_ms();
         let windows = self.platform.app_windows();
+        let see_through = self.taskbar_see_through(&windows);
         for d in &self.displays {
-            let decision = decide(
+            let mut decision = decide(
                 d.work_area,
                 &windows,
                 &self.computer,
                 &self.settings,
                 self.paused_by_user,
             );
+            // Under a see-through taskbar the wallpaper still shows: keep
+            // its picture (the decoder is freed) instead of letting it go.
+            if see_through
+                && decision
+                    == (Decision::Pause {
+                        reason: Reason::Covered,
+                        visible: false,
+                    })
+                && taskbar_strip_shows(d.area, d.work_area, &windows)
+            {
+                decision = Decision::Pause {
+                    reason: Reason::Covered,
+                    visible: true,
+                };
+            }
             match decision {
                 Decision::Pause { reason, .. } => {
                     self.reasons.insert(d.id.clone(), reason);
@@ -640,25 +658,53 @@ impl<P: Platform> Controller<P> {
         self.platform.push(&state);
     }
 
+    /// The look the taskbar should have for these windows, and the method.
+    fn taskbar_look(&self, windows: &[AppWindow]) -> (Method, Appearance) {
+        let t = self.settings.taskbar;
+        let method = method_for(self.platform.windows_build(), t.explorer_part);
+        let front = self.platform.front_special();
+        let each: Vec<_> = self
+            .displays
+            .iter()
+            .map(|d| situation(d.work_area, windows, front))
+            .collect();
+        let mut look = appearance_for(&t, &combined(&each));
+        look.look = usable(look.look, method);
+        (method, look)
+    }
+
+    /// The taskbar shows the desktop behind it now.
+    fn taskbar_see_through(&self, windows: &[AppWindow]) -> bool {
+        // Off is fine here: the first refresh decides before the look is applied.
+        let not_applied = matches!(
+            self.taskbar_status,
+            TaskbarStatus::NeedsExplorerPart
+                | TaskbarStatus::Untested
+                | TaskbarStatus::TurnedOff(_)
+                | TaskbarStatus::Failed(_)
+        );
+        if !self.settings.taskbar.on || not_applied {
+            return false;
+        }
+        let (_, look) = self.taskbar_look(windows);
+        match look.look {
+            Look::Acrylic | Look::Blur => true,
+            Look::Clear => look.color >> 24 < 0xFF,
+            Look::Normal | Look::Opaque => false,
+        }
+    }
+
     /// Works out the taskbar look for what is open now and applies it.
     fn update_taskbar(&mut self, force: bool) {
         let t = self.settings.taskbar;
-        let build = self.platform.windows_build();
-        let method = method_for(build, t.explorer_part);
         if !t.on {
             self.reset_taskbar();
             self.taskbar_status = TaskbarStatus::Off;
             return;
         }
         let windows = self.platform.app_windows();
-        let front = self.platform.front_special();
-        let each: Vec<_> = self
-            .displays
-            .iter()
-            .map(|d| situation(d.work_area, &windows, front))
-            .collect();
-        let mut look = appearance_for(&t, &combined(&each));
-        look.look = usable(look.look, method);
+        let (method, look) = self.taskbar_look(&windows);
+        let build = self.platform.windows_build();
         match method {
             Method::Accent => {
                 let wanted = (look.look != Look::Normal).then_some(look);
