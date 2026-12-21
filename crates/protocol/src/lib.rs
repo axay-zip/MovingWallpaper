@@ -215,6 +215,7 @@ pub const REQUEST_NAMES: &[&str] = &[
     "apply",
     "clear",
     "set_wallpaper",
+    "add_scene",
     "set_settings",
     "pause",
     "optimize",

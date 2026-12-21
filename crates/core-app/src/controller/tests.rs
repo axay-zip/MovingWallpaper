@@ -1724,7 +1724,7 @@ fn scene_never_missing() {
     });
     assert!(
         c.platform.starts().iter().any(
-            |x| matches!(x, Call::Start(_, p, _, _) if *p == PathBuf::from("scene:calendar-3"))
+            |x| matches!(x, Call::Start(_, p, _, _) if p.as_path() == Path::new("scene:calendar-3"))
         ),
         "the scene starts like any wallpaper"
     );
