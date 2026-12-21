@@ -1,5 +1,6 @@
 //! Wallpaper entries of the library.
 
+use crate::scene::Scene;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -30,6 +31,9 @@ pub struct Wallpaper {
     pub speed: f32,
     #[serde(default)]
     pub volume: f32,
+    /// What a `scene` entry draws; its path then names the scene, not a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<Scene>,
 }
 
 fn default_speed() -> f32 {
@@ -38,13 +42,33 @@ fn default_speed() -> f32 {
 
 impl Wallpaper {
     pub fn is_supported(&self) -> bool {
-        matches!(self.kind.as_str(), "video" | "gif")
+        matches!(self.kind.as_str(), "video" | "gif" | "scene")
+    }
+
+    pub fn is_scene(&self) -> bool {
+        self.kind == "scene"
+    }
+
+    /// A scene entry's scene, with default options if an older version of
+    /// the app dropped them.
+    pub fn scene(&self) -> Option<Scene> {
+        if !self.is_scene() {
+            return None;
+        }
+        self.scene
+            .or_else(|| Scene::from_path(&self.path.to_string_lossy()))
     }
 
     /// Pulls hand-edited or damaged values into their allowed range.
     pub(crate) fn clamp_values(&mut self) {
         self.speed = clamp_or(self.speed, SPEED_MIN, SPEED_MAX, 1.0);
         self.volume = clamp_or(self.volume, 0.0, 1.0, 0.0);
+        if self.is_scene() {
+            self.scene = self.scene();
+        }
+        if let Some(scene) = self.scene.as_mut() {
+            scene.clamp_values();
+        }
     }
 }
 

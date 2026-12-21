@@ -13,6 +13,7 @@ use engine::library::{Fit, Wallpaper};
 use engine::pause::{
     AppWindow, Area, Computer, Decision, Machine, Reason, Step, decide, taskbar_strip_shows,
 };
+use engine::scene::{Scene, scene_path};
 use engine::settings::{Quality, Settings, Spread};
 use engine::taskbar::{
     Appearance, Command, Look, Method, PartStatus, Special, appearance_for, combined, method_for,
@@ -329,7 +330,7 @@ impl<P: Platform> Controller<P> {
         let Some(w) = self.wallpaper(id).cloned() else {
             return Reply::error(ErrorCode::NotFound, "That wallpaper is not in the library.");
         };
-        if !self.platform.exists(&w.path) {
+        if !self.present(&w) {
             return Reply::error(
                 ErrorCode::NotFound,
                 "The file of this wallpaper cannot be found.",
@@ -457,18 +458,38 @@ impl<P: Platform> Controller<P> {
         self.platform.save(&self.settings);
     }
 
-    fn add_wallpaper(&mut self, path: PathBuf) -> u64 {
-        if let Some(w) = self.settings.library.iter().find(|w| w.path == path) {
-            return w.id;
-        }
-        let id = self
-            .settings
+    fn next_id(&self) -> u64 {
+        self.settings
             .library
             .iter()
             .map(|w| w.id)
             .max()
             .unwrap_or(0)
-            + 1;
+            + 1
+    }
+
+    /// A scene joins the library; each is its own entry, so two clocks can
+    /// have different options.
+    fn add_scene(&mut self, mut scene: Scene) -> u64 {
+        scene.clamp_values();
+        let id = self.next_id();
+        self.settings.library.push(Wallpaper {
+            id,
+            kind: "scene".into(),
+            path: PathBuf::from(scene_path(&scene, id)),
+            fit: Fit::default(),
+            speed: 1.0,
+            volume: 0.0,
+            scene: Some(scene),
+        });
+        id
+    }
+
+    fn add_wallpaper(&mut self, path: PathBuf) -> u64 {
+        if let Some(w) = self.settings.library.iter().find(|w| w.path == path) {
+            return w.id;
+        }
+        let id = self.next_id();
         let gif = path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("gif"));
@@ -479,6 +500,7 @@ impl<P: Platform> Controller<P> {
             fit: Fit::default(),
             speed: 1.0,
             volume: 0.0,
+            scene: None,
         });
         id
     }
@@ -540,16 +562,18 @@ impl<P: Platform> Controller<P> {
             .missing
             .iter()
             .copied()
-            .filter(|id| {
-                self.wallpaper(*id)
-                    .is_some_and(|w| self.platform.exists(&w.path))
-            })
+            .filter(|id| self.wallpaper(*id).is_some_and(|w| self.present(w)))
             .collect();
         for id in back {
             self.missing.remove(&id);
             self.problems.remove(&id);
         }
         self.next_missing_check = (!self.missing.is_empty()).then_some(now + MISSING_EVERY_MS);
+    }
+
+    /// A wallpaper's file is there; a scene has none and is always there.
+    fn present(&self, w: &Wallpaper) -> bool {
+        w.is_scene() || self.platform.exists(&w.path)
     }
 
     fn wallpaper(&self, id: u64) -> Option<&Wallpaper> {
@@ -589,7 +613,7 @@ impl<P: Platform> Controller<P> {
         let repeated = times.len() >= 2;
         let file_gone = self
             .wallpaper(s.wallpaper)
-            .is_some_and(|w| !self.platform.exists(&w.path));
+            .is_some_and(|w| !self.present(w));
         if file_gone {
             self.mark_missing(s.wallpaper);
         } else {
@@ -945,7 +969,7 @@ impl<P: Platform> Controller<P> {
             }
             return;
         }
-        if index.is_none() && !self.platform.exists(&w.path) {
+        if index.is_none() && !self.present(&w) {
             self.mark_missing(id);
             for d in &displays {
                 self.hide_once(d);
@@ -1114,6 +1138,12 @@ impl<P: Platform> Controller<P> {
                 self.platform.make_thumbnails(&self.settings.library);
                 self.state_reply()
             }
+            Request::AddScene(scene) => {
+                self.add_scene(scene);
+                self.platform.save(&self.settings);
+                self.platform.make_thumbnails(&self.settings.library);
+                self.state_reply()
+            }
             Request::Remove(id) => {
                 self.settings.library.retain(|w| w.id != id);
                 self.settings.assigned.retain(|_, w| *w != id);
@@ -1225,7 +1255,7 @@ impl<P: Platform> Controller<P> {
                 "That wallpaper is not in the library.",
             )));
         };
-        if !self.platform.exists(&w.path) {
+        if !self.present(&w) {
             return Err(Box::new(Reply::error(
                 ErrorCode::NotFound,
                 "The file of this wallpaper cannot be found.",

@@ -6,6 +6,7 @@
 //! id 0 answers a line whose id could not be read.
 
 use engine::pause::Reason;
+use engine::scene::Scene;
 use engine::settings::{Quality, Spread, Theme};
 use engine::taskbar::{Method, TaskbarSettings};
 use engine::{Display, Estimate, Limits, Media, Settings, Verdict, Wallpaper};
@@ -193,6 +194,8 @@ pub enum Request {
     },
     Clear(#[serde(deserialize_with = "displays")] Vec<String>),
     SetWallpaper(Wallpaper),
+    /// A scene the app draws itself joins the library.
+    AddScene(Scene),
     SetSettings(SettingsPatch),
     Pause(bool),
     Optimize(u64),
@@ -667,6 +670,7 @@ mod tests {
             fit: Fit::Contain,
             speed: 1.5,
             volume: 0.25,
+            scene: None,
         }
     }
 
@@ -791,6 +795,7 @@ mod tests {
             },
             Request::Clear(vec!["d1".into(), "d2".into()]),
             Request::SetWallpaper(wallpaper()),
+            Request::AddScene(Scene::Clock(engine::scene::ClockOptions::default())),
             Request::SetSettings(SettingsPatch::default()),
             Request::SetSettings(SettingsPatch {
                 theme: Some(Theme::Dark),

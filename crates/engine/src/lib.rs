@@ -7,6 +7,7 @@ pub mod fit;
 pub mod library;
 pub mod pacing;
 pub mod pause;
+pub mod scene;
 pub mod settings;
 pub mod taskbar;
 

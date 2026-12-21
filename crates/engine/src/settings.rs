@@ -218,6 +218,7 @@ mod tests {
             fit: Fit::Contain,
             speed: 1.5,
             volume: 0.5,
+            scene: None,
         }
     }
 
@@ -326,6 +327,52 @@ mod tests {
         assert_ne!(b1, b2);
         assert_eq!(fs::read(b1).unwrap(), b"first = [");
         assert_eq!(fs::read(b2).unwrap(), b"second = [");
+    }
+
+    #[test]
+    fn scene_entries_round_trip() {
+        use crate::scene::{ClockOptions, Face, Scene};
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("settings.toml");
+        let clock = Scene::Clock(ClockOptions {
+            face: Face::Analogue,
+            ..ClockOptions::default()
+        });
+        let s = Settings {
+            library: vec![Wallpaper {
+                kind: "scene".into(),
+                path: "scene:clock-3".into(),
+                scene: Some(clock),
+                ..video(3)
+            }],
+            ..Settings::default()
+        };
+        save(&p, &s).unwrap();
+        let Loaded::Fine(back) = load(&p).unwrap() else {
+            panic!()
+        };
+        assert!(back.library[0].is_supported());
+        assert_eq!(back.library[0].scene(), Some(clock));
+    }
+
+    #[test]
+    fn scene_options_dropped_by_an_older_version_come_back_as_defaults() {
+        use crate::scene::{CalendarOptions, Scene};
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("settings.toml");
+        // What a version without scenes writes back: kind and path, no options.
+        fs::write(
+            &p,
+            "version = 1\n[[library]]\nid = 4\nkind = \"scene\"\npath = \"scene:calendar-4\"\n",
+        )
+        .unwrap();
+        let Loaded::Fine(back) = load(&p).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            back.library[0].scene,
+            Some(Scene::Calendar(CalendarOptions::default()))
+        );
     }
 
     #[test]

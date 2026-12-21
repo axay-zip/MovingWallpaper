@@ -308,6 +308,7 @@ fn library(settings: &mut Settings, paths: &[&str]) {
             fit: Fit::default(),
             speed: 1.0,
             volume: 0.0,
+            scene: None,
         });
     }
 }
@@ -1681,5 +1682,58 @@ fn turning_same_background_on_asks_for_a_refused_still_at_once() {
         still_asks(&c, "A"),
         2,
         "no minute's wait after the person's choice"
+    );
+}
+
+// --- Scenes ----------------------------------------------------------------
+
+#[test]
+fn add_scene_adds_an_entry() {
+    use engine::scene::{ClockOptions, Scene};
+    let mut c = controller(playing_settings(&two()), two());
+    let clock = Scene::Clock(ClockOptions::default());
+    c.request(Request::AddScene(clock));
+    c.request(Request::AddScene(clock));
+    let scenes: Vec<_> = c
+        .settings()
+        .library
+        .iter()
+        .filter(|w| w.is_scene())
+        .collect();
+    assert_eq!(scenes.len(), 2, "two clocks can have different options");
+    assert_eq!(scenes[0].id, 3);
+    assert_eq!(scenes[0].path, PathBuf::from("scene:clock-3"));
+    assert_eq!(scenes[0].scene, Some(clock));
+    assert_eq!(scenes[1].path, PathBuf::from("scene:clock-4"));
+    assert!(c.platform.calls.contains(&Call::Save));
+}
+
+#[test]
+fn scene_never_missing() {
+    use engine::scene::{CalendarOptions, Scene};
+    let d = display("A", 0, true);
+    let mut c = controller(playing_settings(std::slice::from_ref(&d)), vec![d]);
+    c.launch(Launch::Background, None);
+    c.request(Request::AddScene(Scene::Calendar(
+        CalendarOptions::default(),
+    )));
+    c.request(Request::Apply {
+        id: 3,
+        displays: vec![],
+        confirmed: true,
+    });
+    assert!(
+        c.platform.starts().iter().any(
+            |x| matches!(x, Call::Start(_, p, _, _) if *p == PathBuf::from("scene:calendar-3"))
+        ),
+        "the scene starts like any wallpaper"
+    );
+    c.platform.now.set(c.platform.now.get() + 61_000);
+    c.windows_changed();
+    advance(&mut c, 31_000);
+    assert!(
+        c.state().problems.get(&3).is_none(),
+        "{:?}",
+        c.state().problems
     );
 }

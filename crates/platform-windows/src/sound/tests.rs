@@ -39,6 +39,7 @@ fn settings(volume_a: f32, volume_b: f32) -> Settings {
             fit: Fit::default(),
             speed: 1.0,
             volume,
+            scene: None,
         });
     }
     s.assigned.insert("A".into(), 1);
@@ -65,6 +66,7 @@ fn muted_by_default() {
         speed: 1.0,
         // As every wallpaper starts out, see `add_wallpaper` in the core.
         volume: 0.0,
+        scene: None,
     });
     s.assigned.insert("B".into(), 1);
     assert_eq!(choose_sound(&displays(), &s), None);

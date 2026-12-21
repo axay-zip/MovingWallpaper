@@ -30,7 +30,50 @@ export interface Wallpaper {
   fit: Fit
   speed: number
   volume: number
+  /** Only for kind `scene`. */
+  scene?: Scene
 }
+
+export type Place =
+  | 'top_left'
+  | 'top'
+  | 'top_right'
+  | 'left'
+  | 'centre'
+  | 'right'
+  | 'bottom_left'
+  | 'bottom'
+  | 'bottom_right'
+
+export type Backdrop = { kind: 'hills' } | { kind: 'colour'; color: number }
+
+export interface ClockOptions {
+  face: 'digital' | 'analogue'
+  /** `null`: as Windows shows the time. */
+  hours24: boolean | null
+  seconds: boolean
+  date: boolean
+  place: Place
+  size: number
+  backdrop: Backdrop
+}
+
+export interface CalendarOptions {
+  week_numbers: boolean
+  place: Place
+  size: number
+  backdrop: Backdrop
+}
+
+export interface HillsOptions {
+  follow_mouse: boolean
+  light: boolean
+}
+
+export type Scene =
+  | ({ kind: 'clock' } & ClockOptions)
+  | ({ kind: 'calendar' } & CalendarOptions)
+  | ({ kind: 'hills' } & HillsOptions)
 
 export interface Settings {
   version: number
@@ -188,6 +231,7 @@ export type Request =
   | { type: 'apply'; data: { id: number; displays: string[]; confirmed: boolean } }
   | { type: 'clear'; data: string[] }
   | { type: 'set_wallpaper'; data: Wallpaper }
+  | { type: 'add_scene'; data: Scene }
   | { type: 'set_settings'; data: SettingsPatch }
   | { type: 'pause'; data: boolean }
   | { type: 'optimize'; data: number }
