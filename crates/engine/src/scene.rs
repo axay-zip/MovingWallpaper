@@ -3,6 +3,7 @@
 
 pub mod calendar;
 pub mod clock;
+pub mod layout;
 
 use serde::{Deserialize, Serialize};
 
