@@ -134,3 +134,51 @@ fn the_names_say_which_is_which() {
     assert_eq!(file_name(Shape::Ultra, Time::Dusk), "default-21x9-dusk.mp4");
     assert_eq!(file_name(Shape::Tall, Time::Dawn), "default-9x16-dawn.mp4");
 }
+
+/// Paints straight-alpha RGBA over RGB.
+fn over(base: &mut [u8], layer: &[u8], width: u32, extra: u32, size: (u32, u32)) {
+    let lw = width;
+    for y in 0..size.1 {
+        for x in 0..size.0 {
+            let l = ((y * lw + x + extra) * 4) as usize;
+            let b = ((y * size.0 + x) * 3) as usize;
+            let a = f64::from(layer[l + 3]) / 255.0;
+            for c in 0..3 {
+                let mixed = f64::from(base[b + c]) * (1.0 - a) + f64::from(layer[l + c]) * a;
+                base[b + c] = mixed.round() as u8;
+            }
+        }
+    }
+}
+
+#[test]
+fn layers_stack_up_to_the_first_frame() {
+    for (shape, time) in every() {
+        let size = small(shape);
+        let layers = render_layers(shape, time, size, 4);
+        assert_eq!(layers.sky.len(), (size.0 * size.1 * 4) as usize);
+        assert_eq!(layers.ranges.len(), 5);
+        let mut picture: Vec<u8> = layers
+            .sky
+            .chunks(4)
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
+        for range in &layers.ranges {
+            assert_eq!(range.len(), ((size.0 + 8) * size.1 * 4) as usize);
+            over(&mut picture, range, size.0 + 8, 4, size);
+        }
+        let frame = render(shape, time, 0, size);
+        assert!(difference(&picture, &frame) < 1.5, "{shape:?} {time:?}");
+    }
+}
+
+#[test]
+fn ranges_are_clear_above_and_solid_below() {
+    let size = small(Shape::Wide);
+    let layers = render_layers(Shape::Wide, Time::Dusk, size, 4);
+    let near = layers.ranges.last().unwrap();
+    let w = size.0 + 8;
+    assert_eq!(near[3], 0, "top left is clear");
+    let bottom = ((size.1 - 1) * w * 4 + 3) as usize;
+    assert_eq!(near[bottom], 255, "the bottom is all hill");
+}

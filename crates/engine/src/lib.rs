@@ -4,6 +4,7 @@ pub mod display;
 pub mod estimate;
 pub mod explorer;
 pub mod fit;
+pub mod hills;
 pub mod library;
 pub mod pacing;
 pub mod pause;
