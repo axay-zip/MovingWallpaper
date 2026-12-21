@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NOT_REPORTED, aboutSize, codecName, freeOf, nameOf } from './format'
+import { NOT_REPORTED, aboutSize, codecName, freeOf, isSupported, nameOf } from './format'
 
 const MB = 1024 ** 2
 const GB = 1024 ** 3
@@ -16,6 +16,13 @@ describe('format', () => {
     expect(freeOf(null)).toBe(NOT_REPORTED)
     expect(NOT_REPORTED).toBe('Not reported by this system')
     expect(freeOf(9 * GB)).toBe('of 9.0 GB free')
+  })
+
+  it('scenes have names of their own', () => {
+    expect(nameOf('scene:clock-3')).toBe('Clock')
+    expect(nameOf('scene:calendar-12')).toBe('Calendar')
+    expect(nameOf('scene:hills-1')).toBe('Moving hills')
+    expect(isSupported('scene')).toBe(true)
   })
 
   it('names come from the file', () => {

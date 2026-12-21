@@ -23,7 +23,17 @@ export function freeOf(bytes: number | null): string {
 }
 
 /** The name of a wallpaper: its file name without the folder or extension. */
+const SCENE_NAMES: Record<string, string> = {
+  clock: 'Clock',
+  calendar: 'Calendar',
+  hills: 'Moving hills',
+}
+
 export function nameOf(path: string): string {
+  if (path.startsWith('scene:')) {
+    const word = path.slice(6).replace(/-\d+$/, '')
+    return SCENE_NAMES[word] ?? 'Scene'
+  }
   const file = path.split(/[\\/]/).pop() ?? path
   const dot = file.lastIndexOf('.')
   return dot > 0 ? file.slice(0, dot) : file
@@ -44,5 +54,5 @@ export function codecName(codec: string): string {
 
 /** Kinds this version can play. */
 export function isSupported(kind: string): boolean {
-  return kind === 'video' || kind === 'gif'
+  return kind === 'video' || kind === 'gif' || kind === 'scene'
 }

@@ -39,6 +39,18 @@ describe('Library', () => {
     expect(bridge.requests).toContainEqual({ type: 'set_settings', data: { wallpaper_on: false } })
   })
 
+  it('add_scene_menu_sends_request', async () => {
+    const bridge = library()
+    button('Add a scene')!.click()
+    await settle()
+    button('Moving hills')!.click()
+    await settle()
+    expect(bridge.requests).toContainEqual({
+      type: 'add_scene',
+      data: { kind: 'hills', follow_mouse: true, light: true },
+    })
+  })
+
   it('empty_library_invites_adding', () => {
     const state = mockState()
     state.settings.library = []

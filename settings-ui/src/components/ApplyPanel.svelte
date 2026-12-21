@@ -2,7 +2,8 @@
   import { untrack } from 'svelte'
   import type { Bridge } from '../lib/bridge'
   import { NOT_REPORTED, aboutSize, codecName, freeOf, isSupported, nameOf, size } from '../lib/format'
-  import type { Fit, Inspection, State, Wallpaper } from '../lib/protocol'
+  import type { Fit, Inspection, Scene, State, Wallpaper } from '../lib/protocol'
+  import SceneOptions from './SceneOptions.svelte'
 
   let { bridge, core, wallpaper }: { bridge: Bridge; core: State; wallpaper: Wallpaper } = $props()
 
@@ -87,7 +88,7 @@
     else copying = 0
   }
 
-  async function change(patch: Partial<Pick<Wallpaper, 'fit' | 'speed' | 'volume'>>) {
+  async function change(patch: Partial<Pick<Wallpaper, 'fit' | 'speed' | 'volume' | 'scene'>>) {
     await bridge.request({ type: 'set_wallpaper', data: { ...wallpaper, ...patch } })
   }
 
@@ -100,7 +101,7 @@
   const share = (used: number, free: number | null) => (free ? Math.min(1, used / free) : null)
 
   const decoding = (i: Inspection) =>
-    i.media.kind === 'gif'
+    i.media.kind === 'gif' || i.media.kind === 'scene'
       ? 'Drawn by the app'
       : i.hardware === true
         ? 'Graphics card'
@@ -132,7 +133,11 @@
   {:else if inspection}
     {@const i = inspection}
     <p class="quiet">
-      {i.media.width} × {i.media.height}{i.media.kind === 'video' ? `, ${Math.round(i.media.fps)} fps, ${codecName(i.media.codec)}` : ', GIF'}
+      {i.media.width} × {i.media.height}{i.media.kind === 'video'
+        ? `, ${Math.round(i.media.fps)} fps, ${codecName(i.media.codec)}`
+        : i.media.kind === 'scene'
+          ? ', drawn by the app'
+          : ', GIF'}
     </p>
 
     <dl class="figures">
@@ -205,6 +210,9 @@
   {#if supported}
     <fieldset class="options">
       <legend class="visually-hidden">How it plays</legend>
+      {#if wallpaper.scene}
+        <SceneOptions scene={wallpaper.scene} id={wallpaper.id} onchange={(scene: Scene) => change({ scene })} />
+      {:else}
       <label>
         <span>Fit</span>
         <select value={wallpaper.fit} onchange={(e) => change({ fit: e.currentTarget.value as Fit })}>
@@ -235,6 +243,7 @@
         {#if wallpaper.volume > 0 && wallpaper.speed !== 1}
           <p class="aside">Sound plays only at normal speed.</p>
         {/if}
+      {/if}
       {/if}
       {#if core.displays.length > 1}
         <div class="displays" role="group" aria-label="Show on">
@@ -267,7 +276,7 @@
       {#if copying !== null}
         <span class="quiet" aria-live="polite">Making a smaller copy: {copying}%</span>
         <button type="button" onclick={() => bridge.request({ type: 'cancel_optimize' })}>Stop</button>
-      {:else if inspection?.can_optimize}
+      {:else if inspection?.can_optimize && wallpaper.kind !== 'scene'}
         <button type="button" onclick={optimize}>Make a smaller copy</button>
       {/if}
       <button

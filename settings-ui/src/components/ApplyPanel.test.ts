@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { flushSync, mount, unmount } from 'svelte'
 import ApplyPanel from './ApplyPanel.svelte'
 import { mockBridge, mockInspection, mockState } from '../lib/mock'
-import type { Inspection } from '../lib/protocol'
+import type { Inspection, Scene, Wallpaper } from '../lib/protocol'
+import { defaultScene } from '../lib/scenes'
 
 let app: Record<string, unknown> | undefined
 
@@ -94,5 +95,65 @@ describe('ApplyPanel', () => {
   it('optimize_hidden_when_no_target', async () => {
     await open((i) => (i.can_optimize = false))
     expect(button('Make a smaller copy')).toBeUndefined()
+  })
+})
+
+describe('ApplyPanel with a scene', () => {
+  async function openScene() {
+    const state = mockState()
+    const clock: Wallpaper = {
+      id: 9,
+      kind: 'scene',
+      path: 'scene:clock-9',
+      fit: 'fill',
+      speed: 1,
+      volume: 0,
+      scene: { ...defaultScene('clock') } as Scene,
+    }
+    state.settings.library.push(clock)
+    const inspection = mockInspection()
+    inspection.media.kind = 'scene'
+    const bridge = mockBridge({ reachable: true, state, inspection })
+    app = mount(ApplyPanel, {
+      target: document.body,
+      props: { bridge, core: state, wallpaper: clock },
+    })
+    await settle()
+    return bridge
+  }
+
+  const control = (name: string) => {
+    const label = [...document.querySelectorAll('label')].find((l) => l.textContent?.includes(name))
+    return label?.querySelector('input, select') as HTMLInputElement | undefined
+  }
+
+  it('scene_panel_shows_scene_options', async () => {
+    await openScene()
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('Clock')
+    expect(text).toContain('Drawn by the app')
+    expect(control('Analogue')).toBeDefined()
+    expect(control('Show seconds')).toBeDefined()
+    expect(control('Fit')).toBeUndefined()
+    expect(control('Volume')).toBeUndefined()
+  })
+
+  it('changing a scene option sends the whole entry', async () => {
+    const bridge = await openScene()
+    control('Show seconds')!.click()
+    await settle()
+    const sent = bridge.requests.at(-1) as { type: string; data: Wallpaper }
+    expect(sent.type).toBe('set_wallpaper')
+    expect(sent.data.scene).toMatchObject({ kind: 'clock', seconds: true })
+  })
+
+  it('place_picker_moves_the_clock', async () => {
+    const bridge = await openScene()
+    const topLeft = document.querySelector('input[name="place-9"][value="top_left"]') as HTMLInputElement
+    expect(topLeft).not.toBeNull()
+    topLeft.click()
+    await settle()
+    const sent = bridge.requests.at(-1) as { data: Wallpaper }
+    expect(sent.data.scene).toMatchObject({ place: 'top_left' })
   })
 })
