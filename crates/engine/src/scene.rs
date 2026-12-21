@@ -128,6 +128,11 @@ impl Scene {
         }
     }
 
+    /// Shows the time or the day, so an old picture of it would be wrong.
+    pub fn tells_time(&self) -> bool {
+        matches!(self, Scene::Clock(_) | Scene::Calendar(_))
+    }
+
     /// A scene with default options from its entry's path, for entries whose
     /// options an older version of the app dropped.
     pub fn from_path(path: &str) -> Option<Scene> {

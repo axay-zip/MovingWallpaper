@@ -243,6 +243,7 @@ fn a_scene_picture_is_written() {
         work: area,
         dark: false,
         reduced_motion: true,
+        bare: false,
     };
     make_scene_picture(setup, &out, 480).unwrap();
     let bytes = std::fs::read(&out).unwrap();

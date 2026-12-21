@@ -146,6 +146,7 @@ impl Real {
             work: area,
             dark: platform_windows::theme::apps_dark(),
             reduced_motion: true,
+            bare: true,
         })
     }
 
@@ -409,6 +410,7 @@ impl Platform for Real {
                     work: shown.work,
                     dark: platform_windows::theme::apps_dark(),
                     reduced_motion: platform_windows::scene::world::reduced_motion(),
+                    bare: false,
                 },
                 surfaces,
                 options(play),
@@ -810,6 +812,7 @@ fn thumbnail_setup(scene: Scene) -> SceneSetup {
         work: area,
         dark: platform_windows::theme::apps_dark(),
         reduced_motion: true,
+        bare: false,
     }
 }
 

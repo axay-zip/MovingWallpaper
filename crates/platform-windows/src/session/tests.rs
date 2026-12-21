@@ -1122,6 +1122,7 @@ fn a_scene_plays_through_a_session() {
         work: area(0, 0, 320, 180),
         dark: true,
         reduced_motion: false,
+        bare: false,
     };
     let session = Session::start_scene(setup, windows.surfaces.clone(), options(), sender);
     assert_eq!(events.recv_timeout(LONG), Ok(SessionEvent::Started));
@@ -1136,6 +1137,45 @@ fn a_scene_plays_through_a_session() {
         "about one frame a second: {drawn}"
     );
     drop(session);
+}
+
+#[test]
+fn a_clock_goes_on_with_the_present_after_a_pause() {
+    use engine::scene::{Backdrop, ClockOptions, Scene};
+    let windows = HiddenWindows::row(1);
+    let (sender, events) = channel();
+    let setup = crate::scene::SceneSetup {
+        scene: Scene::Clock(ClockOptions {
+            seconds: true,
+            backdrop: Backdrop::Colour { color: 0 },
+            ..ClockOptions::default()
+        }),
+        size: (320, 180),
+        area: area(0, 0, 320, 180),
+        work: area(0, 0, 320, 180),
+        dark: true,
+        reduced_motion: false,
+        bare: false,
+    };
+    let session = Session::start_scene(setup, windows.surfaces.clone(), options(), sender);
+    assert_eq!(events.recv_timeout(LONG), Ok(SessionEvent::Started));
+    assert!(matches!(
+        events.recv_timeout(LONG),
+        Ok(SessionEvent::FirstFrame { .. })
+    ));
+    session.hold();
+    std::thread::sleep(Duration::from_secs(4));
+    let held = session.shared.drawn.lock().unwrap().len();
+    session.resume();
+    std::thread::sleep(Duration::from_millis(300));
+    let resumed = session.shared.drawn.lock().unwrap().len();
+    assert!(resumed > held, "the present time at once");
+    std::thread::sleep(Duration::from_millis(2_300));
+    let later = session.shared.drawn.lock().unwrap().len();
+    assert!(
+        later >= resumed + 2,
+        "and then every second: {held}, {resumed}, {later}"
+    );
 }
 
 /// Measures what scenes cost: run by hand, in release mode,
@@ -1166,6 +1206,10 @@ fn scene_cost() {
                 ..ClockOptions::default()
             }),
         ),
+        (
+            "clock without seconds",
+            Scene::Clock(ClockOptions::default()),
+        ),
         ("hills, mouse still", Scene::Hills(HillsOptions::default())),
     ] {
         let windows = HiddenWindows::row(1);
@@ -1177,6 +1221,7 @@ fn scene_cost() {
             work: area(0, 0, 1920, 1040),
             dark: true,
             reduced_motion: false,
+            bare: false,
         };
         let session = Session::start_scene(setup, windows.surfaces.clone(), options(), sender);
         assert!(matches!(
@@ -1190,7 +1235,7 @@ fn scene_cost() {
         // Past the first drawing of the hills' layers.
         std::thread::sleep(Duration::from_secs(3));
         let (before, frames_before) = (cpu(), session.shared.drawn.lock().unwrap().len());
-        let seconds = 30;
+        let seconds = 15;
         std::thread::sleep(Duration::from_secs(seconds));
         let used = cpu() - before;
         let frames = session.shared.drawn.lock().unwrap().len() - frames_before;

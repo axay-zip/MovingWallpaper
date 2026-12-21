@@ -244,8 +244,11 @@ impl Player {
         };
         let due = self.on_clock(frame.time);
         let heard = self.sound.as_ref().and_then(Sound::clock);
-        let wait = match (heard, &self.sound_pacer) {
-            (Some(clock), Some(pacer)) => pacer.wait_for(frame.time, clock),
+        let present = self.source.as_ref().and_then(|s| s.present());
+        let wait = match (present, heard, &self.sound_pacer) {
+            // A clock's frames belong to the real time, whatever was missed.
+            (Some(present), ..) => (frame.time - present).max(0),
+            (_, Some(clock), Some(pacer)) => pacer.wait_for(frame.time, clock),
             // Without a sound device for a moment, the picture keeps its own time.
             _ => self.pacer.wait_for(due, now()),
         };
@@ -318,6 +321,12 @@ impl Player {
         }
         if new.mode == Mode::Play && self.wanted.mode != Mode::Play {
             self.pacer.reset();
+            // What a clock had ready belongs to the time before the pause.
+            if let Some(source) = self.source.as_mut().filter(|s| s.present().is_some()) {
+                self.pending = None;
+                self.chosen = false;
+                let _ = source.seek(self.position);
+            }
         }
         self.wanted = new;
         true
@@ -418,7 +427,9 @@ impl Player {
             if let Some(frame) = &mut self.pending {
                 // A video gives no length here. Where its times are unusable,
                 // Windows makes one up from the number of frames.
-                frame.time = self.timeline.next(frame.time, frame.length);
+                if source.present().is_none() {
+                    frame.time = self.timeline.next(frame.time, frame.length);
+                }
                 self.length = frame.length;
                 if frame.time >= 0 {
                     self.since_start = self.since_start.map(|count| count.saturating_add(1));

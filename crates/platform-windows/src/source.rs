@@ -168,6 +168,12 @@ pub trait FrameSource {
     fn next(&mut self) -> Result<Option<Frame>>;
     /// Continues from `t` or somewhat before it. Fails if `t` is past the end.
     fn seek(&mut self, t: i64) -> Result<()>;
+    /// For a source that shows the present, such as a clock: the time its
+    /// frames are at now. They are shown by this and not by playing time,
+    /// and after a pause it goes on with the present.
+    fn present(&self) -> Option<i64> {
+        None
+    }
     /// Whether the graphics card does the decoding. Known after the first frame.
     fn hardware(&self) -> bool;
 }

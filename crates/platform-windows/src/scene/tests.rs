@@ -58,12 +58,14 @@ impl World for Fake {
             + u64::from(b.millis)
             + (self.elapsed() / MS) as u64
             + ahead_ms;
+        let day = b.day + (ms / 86_400_000) as u8;
         let ms = ms % 86_400_000;
         LocalTime {
             hour: (ms / 3_600_000) as u8,
             minute: (ms / 60_000 % 60) as u8,
             second: (ms / 1000 % 60) as u8,
             millis: (ms % 1000) as u16,
+            day,
             ..b
         }
     }
@@ -116,6 +118,7 @@ fn source(scene: Scene, world: Fake, reduced_motion: bool) -> SceneSource<Fake> 
         },
         dark: true,
         reduced_motion,
+        bare: false,
     };
     SceneSource::new(&device, setup, world).unwrap()
 }
@@ -132,6 +135,23 @@ fn take(s: &mut SceneSource<Fake>, world: &Fake) -> (i64, bool) {
     let frame = s.next().unwrap().unwrap();
     world.go_to(frame.time);
     (frame.time, frame.repeat)
+}
+
+/// Takes frames until one shows something new.
+fn take_new(s: &mut SceneSource<Fake>, world: &Fake) -> i64 {
+    let mut last = world.elapsed();
+    for _ in 0..200 {
+        let (due, repeat) = take(s, world);
+        assert!(
+            due - last <= 1000 * MS,
+            "looks at the clock at least once a second"
+        );
+        last = due;
+        if !repeat {
+            return due;
+        }
+    }
+    panic!("nothing new in 200 frames");
 }
 
 #[test]
@@ -153,8 +173,8 @@ fn minute_clock_frames_once_a_minute() {
     let world = Fake::at(10, 0, 0, 250);
     let mut s = source(clock(false), world.clone(), false);
     take(&mut s, &world);
-    assert_eq!(take(&mut s, &world), (59_750 * MS, false));
-    assert_eq!(take(&mut s, &world), (119_750 * MS, false));
+    assert_eq!(take_new(&mut s, &world), 59_750 * MS);
+    assert_eq!(take_new(&mut s, &world), 119_750 * MS);
 }
 
 #[test]
@@ -179,7 +199,7 @@ fn calendar_redraws_at_midnight() {
         false,
     );
     take(&mut s, &world);
-    assert_eq!(take(&mut s, &world).0, 60_000 * MS);
+    assert_eq!(take_new(&mut s, &world), 60_000 * MS);
 }
 
 #[test]
@@ -215,12 +235,9 @@ fn reduced_motion_keeps_the_hills_still() {
     let mut s = source(hills, world.clone(), true);
     take(&mut s, &world);
     world.mouse(1800, 200);
-    let (due, _) = take(&mut s, &world);
-    assert_eq!(
-        due,
-        50_400_000 * MS / 1000 * 1000,
-        "next at midnight, 14 hours on"
-    );
+    for _ in 0..5 {
+        assert!(take(&mut s, &world).1, "nothing new to draw");
+    }
 }
 
 #[test]
@@ -228,4 +245,45 @@ fn picture_is_never_larger_than_4k() {
     assert_eq!(picture_size((7680, 4320)), (3840, 2160));
     assert_eq!(picture_size((1920, 1080)), (1920, 1080));
     assert_eq!(picture_size((2160, 4320)), (1920, 3840));
+}
+
+#[test]
+fn after_a_long_sleep_the_time_is_right_at_once() {
+    let world = Fake::at(10, 0, 0, 0);
+    let mut s = source(clock(false), world.clone(), false);
+    take(&mut s, &world);
+    take(&mut s, &world);
+    // The computer sleeps for two hours and a bit.
+    let woke = (2 * 3600 + 5 * 60 + 7) * 1000 * MS;
+    world.go_to(woke);
+    let (due, repeat) = take(&mut s, &world);
+    assert!(!repeat && due - woke <= 1000 * MS);
+    assert_eq!(s.drawn.as_ref().unwrap().texts[0], "12:05");
+}
+
+#[test]
+fn seeking_goes_on_from_that_time_with_the_present() {
+    let world = Fake::at(10, 0, 0, 0);
+    let mut s = source(clock(false), world.clone(), false);
+    take(&mut s, &world);
+    world.go_to(90_000 * MS);
+    s.seek(30_000 * MS).unwrap();
+    assert_eq!(s.present(), Some(30_000 * MS));
+    let frame = s.next().unwrap().unwrap();
+    assert_eq!(
+        frame.time,
+        30_000 * MS,
+        "at once, and not before the time asked for"
+    );
+    assert!(!frame.repeat);
+    assert_eq!(s.drawn.as_ref().unwrap().texts[0], "10:01");
+}
+
+#[test]
+fn a_bare_scene_has_no_time_on_it() {
+    let world = Fake::at(10, 0, 0, 0);
+    let mut s = source(clock(false), world.clone(), false);
+    s.setup.bare = true;
+    s.next().unwrap().unwrap();
+    assert!(s.drawn.as_ref().unwrap().texts.is_empty());
 }

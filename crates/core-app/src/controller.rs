@@ -429,8 +429,11 @@ impl<P: Platform> Controller<P> {
         if !scenes.is_empty() {
             for i in scenes {
                 let s = self.sessions.remove(i);
+                self.stills
+                    .retain(|_, still| still.wallpaper != s.wallpaper);
                 self.end_session(s);
             }
+            self.platform.make_thumbnails(&self.settings.library);
             self.refresh();
         }
         // Windows 10 redraws its taskbar with the new colours.
@@ -957,8 +960,11 @@ impl<P: Platform> Controller<P> {
         // A display paused long with part of it in view shows its still
         // instead of the last picture: holding that picture costs graphics
         // memory, and keeping it apart from the player leaked.
+        // A clock's still has no time on it, so a paused clock is kept.
+        let tells_time = w.scene().is_some_and(|s| s.tells_time());
         let on_still = |d: &String| {
             phase(d) == Phase::DecoderReleased
+                && !tells_time
                 && self
                     .stills
                     .get(d)
@@ -1221,6 +1227,18 @@ impl<P: Platform> Controller<P> {
                 old.fit = w.fit;
                 old.speed = w.speed.clamp(0.25, 4.0);
                 old.volume = w.volume.clamp(0.0, 1.0);
+                // A scene's path names its kind, so only its options change.
+                let new = w
+                    .scene
+                    .filter(|new| old.scene().is_some_and(|o| o.word() == new.word()));
+                if let Some(mut new) = new
+                    && old.scene != Some(new)
+                {
+                    new.clamp_values();
+                    old.scene = Some(new);
+                    self.stills.retain(|_, s| s.wallpaper != w.id);
+                    self.platform.make_thumbnails(&self.settings.library);
+                }
                 self.platform.save(&self.settings);
                 self.refresh();
                 self.state_reply()

@@ -1829,3 +1829,86 @@ fn the_same_version_has_no_update_note() {
     c.launch(Launch::Background, None);
     assert_eq!(c.state().updated_from, None);
 }
+
+// --- Scenes: options, pauses and stills --------------------------------------
+
+/// One display showing a scene (id 3) that has been started.
+fn showing_scene(scene: engine::scene::Scene) -> Controller<Fake> {
+    let d = display("A", 0, true);
+    let mut c = controller(playing_settings(std::slice::from_ref(&d)), vec![d]);
+    c.launch(Launch::Background, None);
+    c.request(Request::AddScene(scene));
+    c.request(Request::Apply {
+        id: 3,
+        displays: vec![],
+        confirmed: true,
+    });
+    c
+}
+
+#[test]
+fn changing_scene_options_takes_effect() {
+    use engine::scene::{ClockOptions, HillsOptions, Scene};
+    let mut c = showing_scene(Scene::Clock(ClockOptions::default()));
+    let (starts, asks) = (c.platform.starts().len(), still_asks(&c, "A"));
+    let wanted = Scene::Clock(ClockOptions {
+        seconds: true,
+        ..ClockOptions::default()
+    });
+    let mut entry = c.settings().library[2].clone();
+    entry.scene = Some(wanted);
+    c.request(Request::SetWallpaper(entry.clone()));
+    assert_eq!(c.settings().library[2].scene, Some(wanted));
+    assert_eq!(
+        c.platform.starts().len(),
+        starts + 1,
+        "drawn with the new options"
+    );
+    let shown = c.platform.last_play.clone().unwrap().scene.unwrap();
+    assert_eq!(shown.scene, wanted);
+    assert_eq!(still_asks(&c, "A"), asks + 1, "and a new still");
+    assert!(
+        matches!(c.platform.calls.iter().rev().find(|x| matches!(x, Call::Thumbnails(_))), Some(Call::Thumbnails(ids)) if ids.contains(&3))
+    );
+    // Its path names a clock, so it cannot become something else.
+    entry.scene = Some(Scene::Hills(HillsOptions::default()));
+    c.request(Request::SetWallpaper(entry));
+    assert_eq!(c.settings().library[2].scene, Some(wanted));
+}
+
+#[test]
+fn a_paused_clock_does_not_rest_on_a_still() {
+    use engine::scene::{ClockOptions, HillsOptions, Scene};
+    let ended = |scene| {
+        let mut c = showing_scene(scene);
+        c.still_done("A", 3, Ok(()));
+        let ends = |c: &Controller<Fake>| {
+            c.platform
+                .calls
+                .iter()
+                .filter(|x| matches!(x, Call::End(_)))
+                .count()
+        };
+        let before = ends(&c);
+        c.request(Request::Pause(true));
+        advance(&mut c, 11_100);
+        ends(&c) > before
+    };
+    assert!(
+        !ended(Scene::Clock(ClockOptions::default())),
+        "it keeps the time it stopped at"
+    );
+    assert!(
+        ended(Scene::Hills(HillsOptions::default())),
+        "hills look the same on a still"
+    );
+}
+
+#[test]
+fn theme_change_asks_for_a_new_scene_still() {
+    use engine::scene::{HillsOptions, Scene};
+    let mut c = showing_scene(Scene::Hills(HillsOptions::default()));
+    let asks = still_asks(&c, "A");
+    c.windows_theme_changed();
+    assert_eq!(still_asks(&c, "A"), asks + 1);
+}

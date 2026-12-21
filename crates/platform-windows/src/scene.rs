@@ -25,6 +25,9 @@ const MS: i64 = 10_000;
 const MOVING_MS: i64 = 33;
 /// How often a settled mouse scene looks whether the mouse moved.
 const LOOK_MS: i64 = 250;
+/// How often any other scene looks at the clock, though it may change only
+/// once a day: the computer can sleep, or its time can be set.
+const CHECK_MS: i64 = 1000;
 /// Largest side a scene is drawn at.
 const MAX_SIDE: u32 = 3840;
 
@@ -42,6 +45,8 @@ pub struct SceneSetup {
     pub dark: bool,
     /// Windows' animation effects are off: nothing follows the mouse.
     pub reduced_motion: bool,
+    /// Without the clock or calendar: a still would soon show a wrong time.
+    pub bare: bool,
 }
 
 /// What was last drawn, to tell whether a new frame would look the same.
@@ -63,6 +68,8 @@ pub struct SceneSource<W: World> {
     follow: Follow,
     /// When the last frame was due, in ticks from the start.
     last_due: Option<i64>,
+    /// Added to the world's time to give the frames' time, see `seek`.
+    offset: i64,
     drawn: Option<Drawn>,
 }
 
@@ -110,6 +117,7 @@ impl<W: World> SceneSource<W> {
             world,
             follow: Follow::default(),
             last_due: None,
+            offset: 0,
             drawn: None,
         })
     }
@@ -154,7 +162,11 @@ impl<W: World> SceneSource<W> {
             };
         }
         let unit = unit_for(&self.setup.scene);
-        now + next_redraw_ms(local, unit) as i64 * MS
+        now + (next_redraw_ms(local, unit) as i64).min(CHECK_MS) * MS
+    }
+
+    fn time_now(&self) -> i64 {
+        self.world.elapsed() + self.offset
     }
 
     fn backdrop(&self, b: SceneBackdrop) -> Backdrop {
@@ -171,7 +183,7 @@ impl<W: World> FrameSource for SceneSource<W> {
     }
 
     fn next(&mut self) -> Result<Option<Frame>> {
-        let now = self.world.elapsed();
+        let now = self.time_now();
         let local_now = self.world.local(0);
         let due = self.next_due(now, &local_now);
         let ahead_ms = ((due - now) / MS).max(0) as u64;
@@ -268,6 +280,13 @@ impl<W: World> FrameSource for SceneSource<W> {
                 (Backdrop::Hills { offset }, Content::Nothing, light)
             }
         };
+        let (content, light) = if self.setup.bare {
+            texts.clear();
+            hand_key = None;
+            (Content::Nothing, None)
+        } else {
+            (content, light)
+        };
         let (offset, dark) = match backdrop {
             Backdrop::Hills { offset } => (offset, self.setup.dark),
             Backdrop::Colour(_) => ((0.0, 0.0), self.setup.dark),
@@ -303,11 +322,17 @@ impl<W: World> FrameSource for SceneSource<W> {
         Ok(Some(Frame::new(texture, due, None, look)))
     }
 
-    /// A scene has no position: it always shows the present.
-    fn seek(&mut self, _t: i64) -> Result<()> {
+    /// A scene always shows the present. Its frames only go on from `t`, so
+    /// that the session's time never goes back.
+    fn seek(&mut self, t: i64) -> Result<()> {
+        self.offset = t - self.world.elapsed();
         self.last_due = None;
         self.drawn = None;
         Ok(())
+    }
+
+    fn present(&self) -> Option<i64> {
+        Some(self.time_now())
     }
 
     fn hardware(&self) -> bool {
