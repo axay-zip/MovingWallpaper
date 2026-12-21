@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/engine",
     "crates/protocol",
+    "crates/platform-macos",
     "crates/platform-windows",
     "crates/core-app",
     "crates/explorer-part",
@@ -20,8 +21,13 @@ publish = false
 [workspace.dependencies]
 engine = { path = "crates/engine" }
 protocol = { path = "crates/protocol" }
+platform-macos = { path = "crates/platform-macos" }
 platform-windows = { path = "crates/platform-windows" }
 windows = { version = "=0.101.0" }
+objc2 = "=0.6.5"
+objc2-app-kit = "=0.3.2"
+objc2-core-foundation = "=0.3.2"
+objc2-foundation = "=0.3.2"
 windows-core = { version = "=0.101.0" }
 windows-numerics = { version = "=0.101.0" }
 serde = { version = "=1.0.230", features = ["derive"] }
