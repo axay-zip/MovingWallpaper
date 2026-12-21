@@ -124,6 +124,9 @@ pub struct Frame {
     /// of a GIF, which often stays longer than the others.
     pub length: Option<i64>,
     pub look: Look,
+    /// The same picture as the frame before, as a scene marks it when nothing
+    /// changed: the session does not draw it again.
+    pub repeat: bool,
     /// A video decoder reuses the texture once its sample is let go.
     _sample: Option<IMFSample>,
 }
@@ -136,6 +139,7 @@ impl Frame {
             time,
             length,
             look,
+            repeat: false,
             _sample: None,
         }
     }

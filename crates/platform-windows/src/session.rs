@@ -216,6 +216,23 @@ impl Session {
         Self::start_with(Box::new(open_file), path, surfaces, o, at, events, true)
     }
 
+    /// Plays a scene the app draws itself. Its "path" only names it in logs.
+    pub fn start_scene(
+        setup: crate::scene::SceneSetup,
+        surfaces: Vec<Surface>,
+        o: SessionOptions,
+        events: Sender<SessionEvent>,
+    ) -> Session {
+        let name = format!("scene:{}", setup.scene.word());
+        let open: Open = Box::new(move |_, device| {
+            let world = crate::scene::RealWorld::default();
+            Ok(Box::new(crate::scene::SceneSource::new(
+                device, setup, world,
+            )?))
+        });
+        Self::start_with(open, Path::new(&name), surfaces, o, 0, events, true)
+    }
+
     /// Like `start`, but never shows the windows. Only for tests and measuring.
     #[doc(hidden)]
     pub fn start_hidden(

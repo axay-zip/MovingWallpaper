@@ -193,7 +193,8 @@ impl Player {
         }
         tracing::error!(file, ?cause, "{}", failure.text);
         // Unplugged drives give all kinds of errors.
-        if cause.is_some() && !self.job.path.exists() {
+        let scene = self.job.path.to_string_lossy().starts_with("scene:");
+        if cause.is_some() && !scene && !self.job.path.exists() {
             return Err(Failure::new(FILE_MISSING));
         }
         Err(failure)
@@ -262,6 +263,12 @@ impl Player {
         }
         if wait > 0 {
             return Ok(Next::Wait(Some(retry.map_or(wait, |r| wait.min(r)))));
+        }
+        if self.pending.as_ref().is_some_and(|f| f.repeat) && !missing && self.first_shown {
+            // Nothing changed: what is on the surfaces stays.
+            self.pending = None;
+            self.chosen = false;
+            return Ok(Next::Again);
         }
         self.show_pending(Draw::All)?;
         Ok(Next::Again)

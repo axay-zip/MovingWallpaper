@@ -126,6 +126,7 @@ struct Fake {
     fail_at: Option<(i64, Error)>,
     lengths: Vec<i64>,
     early: i64,
+    repeats: Vec<i64>,
 }
 
 impl FrameSource for Fake {
@@ -154,8 +155,10 @@ impl FrameSource for Fake {
             time = self.lengths[..self.next as usize].iter().sum();
             length = Some(*own);
         }
+        let mut frame = Frame::new(texture, time, length, look);
+        frame.repeat = self.repeats.contains(&self.next);
         self.next += 1;
-        Ok(Some(Frame::new(texture, time, length, look)))
+        Ok(Some(frame))
     }
 
     /// Like a video, goes back further than asked.
@@ -202,6 +205,8 @@ struct Film {
     early: i64,
     /// The file the session is given; only its sound is ever read.
     path: Option<std::path::PathBuf>,
+    /// Frames that repeat the one before, as a scene marks them.
+    repeats: Vec<i64>,
 }
 
 /// 1000 frames of 10 ms.
@@ -217,6 +222,7 @@ fn film() -> Film {
         lengths: Vec::new(),
         early: 0,
         path: None,
+        repeats: Vec::new(),
     }
 }
 
@@ -243,6 +249,7 @@ impl Film {
                 fail_at: failures.next().flatten(),
                 lengths: self.lengths.clone(),
                 early: self.early,
+                repeats: self.repeats.clone(),
             }))
         });
         // It exists, so failures are not taken for a missing file.
@@ -1086,4 +1093,47 @@ fn each_loop_of_the_picture_lasts_one_loop_of_the_sound() {
         return;
     }
     assert!((2_850..3_500).contains(&took), "{took} ms");
+}
+
+#[test]
+fn repeated_frames_are_not_drawn_again() {
+    let t = Film {
+        frames: 10,
+        repeats: vec![3, 4, 5],
+        ..film()
+    }
+    .play();
+    until("the last frame", || t.drawn(0).contains(&9));
+    assert_eq!(t.drawn(0), vec![0, 1, 2, 6, 7, 8, 9]);
+}
+
+#[test]
+fn a_scene_plays_through_a_session() {
+    use engine::scene::{ClockOptions, Scene};
+    let windows = HiddenWindows::row(1);
+    let (sender, events) = channel();
+    let setup = crate::scene::SceneSetup {
+        scene: Scene::Clock(ClockOptions {
+            seconds: true,
+            ..ClockOptions::default()
+        }),
+        size: (320, 180),
+        area: area(0, 0, 320, 180),
+        work: area(0, 0, 320, 180),
+        dark: true,
+        reduced_motion: false,
+    };
+    let session = Session::start_scene(setup, windows.surfaces.clone(), options(), sender);
+    assert_eq!(events.recv_timeout(LONG), Ok(SessionEvent::Started));
+    assert!(matches!(
+        events.recv_timeout(LONG),
+        Ok(SessionEvent::FirstFrame { .. })
+    ));
+    std::thread::sleep(Duration::from_millis(2_300));
+    let drawn = session.shared.drawn.lock().unwrap().len();
+    assert!(
+        (2..=5).contains(&drawn),
+        "about one frame a second: {drawn}"
+    );
+    drop(session);
 }
