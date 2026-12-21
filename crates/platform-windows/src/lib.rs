@@ -9,6 +9,7 @@ pub mod pipe;
 mod player;
 pub mod probe;
 pub mod render;
+pub mod scene;
 mod screen;
 pub mod session;
 pub mod shell;
