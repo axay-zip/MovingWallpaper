@@ -10,6 +10,8 @@ pub mod desktop;
 #[cfg(target_os = "macos")]
 pub mod displays;
 #[cfg(target_os = "macos")]
+pub mod gif;
+#[cfg(target_os = "macos")]
 pub mod video;
 #[cfg(target_os = "macos")]
 pub mod watcher;
