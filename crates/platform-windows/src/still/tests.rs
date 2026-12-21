@@ -222,7 +222,7 @@ fn failures_are_told_and_leave_no_file() {
 #[test]
 fn a_scene_picture_is_written() {
     use engine::pause::Area;
-    use engine::scene::{CalendarOptions, Scene};
+    use engine::scene::{Backdrop, CalendarOptions, Scene};
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("calendar.jpg");
     let area = Area {
@@ -232,7 +232,12 @@ fn a_scene_picture_is_written() {
         bottom: 1080,
     };
     let setup = crate::scene::SceneSetup {
-        scene: Scene::Calendar(CalendarOptions::default()),
+        // On a colour: drawing the hills takes seconds in a test build,
+        // which slows the timing tests that run alongside.
+        scene: Scene::Calendar(CalendarOptions {
+            backdrop: Backdrop::Colour { color: 0x204060 },
+            ..CalendarOptions::default()
+        }),
         size: (1920, 1080),
         area,
         work: area,
