@@ -24,6 +24,7 @@ protocol = { path = "crates/protocol" }
 platform-macos = { path = "crates/platform-macos" }
 platform-windows = { path = "crates/platform-windows" }
 windows = { version = "=0.101.0" }
+block2 = "=0.6.2"
 objc2 = "=0.6.5"
 objc2-app-kit = "=0.3.2"
 objc2-av-foundation = { version = "=0.3.2", features = ["objc2-core-media", "objc2-quartz-core"] }
@@ -31,6 +32,7 @@ objc2-core-foundation = "=0.3.2"
 objc2-core-graphics = "=0.3.2"
 objc2-core-media = "=0.3.2"
 objc2-foundation = "=0.3.2"
+objc2-io-kit = { version = "=0.3.2", default-features = false, features = ["std", "ps"] }
 objc2-quartz-core = "=0.3.2"
 windows-core = { version = "=0.101.0" }
 windows-numerics = { version = "=0.101.0" }

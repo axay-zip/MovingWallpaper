@@ -3,6 +3,7 @@
 
 pub mod geometry;
 pub mod rules;
+pub mod watch;
 
 #[cfg(target_os = "macos")]
 pub mod desktop;
@@ -10,3 +11,5 @@ pub mod desktop;
 pub mod displays;
 #[cfg(target_os = "macos")]
 pub mod video;
+#[cfg(target_os = "macos")]
+pub mod watcher;
