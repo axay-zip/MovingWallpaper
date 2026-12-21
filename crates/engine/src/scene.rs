@@ -1,6 +1,8 @@
 //! Scenes: wallpapers the app draws itself (a clock, a calendar, hills that
 //! follow the mouse). What each shows and when it must be drawn again.
 
+pub mod clock;
+
 use serde::{Deserialize, Serialize};
 
 /// Share of the display's shorter side a clock or calendar may take.
