@@ -158,6 +158,51 @@ impl Scene {
     }
 }
 
+/// Where a scene is shown, worked out from the displays of its session.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScenePlay {
+    pub scene: Scene,
+    /// The picture's size in pixels.
+    pub size: (u32, u32),
+    /// What the picture covers, in screen pixels.
+    pub area: crate::pause::Area,
+    /// The main display's work area: clocks and calendars stay inside it.
+    pub work: crate::pause::Area,
+}
+
+/// `group`: the session's displays. `span`: the area of all displays when
+/// one picture is spread across them.
+pub fn showing(
+    scene: Scene,
+    group: &[&crate::Display],
+    span: Option<crate::pause::Area>,
+) -> Option<ScenePlay> {
+    let main = group.iter().find(|d| d.primary).or(group.first())?;
+    let size_of = |a: crate::pause::Area| {
+        (
+            (a.right - a.left).max(1) as u32,
+            (a.bottom - a.top).max(1) as u32,
+        )
+    };
+    let (area, size) = match span {
+        Some(span) => (span, size_of(span)),
+        None => {
+            let largest = group
+                .iter()
+                .map(|d| size_of(d.area))
+                .max_by_key(|(w, h)| u64::from(*w) * u64::from(*h))
+                .unwrap_or_else(|| size_of(main.area));
+            (main.area, largest)
+        }
+    };
+    Some(ScenePlay {
+        scene,
+        size,
+        area,
+        work: main.work_area,
+    })
+}
+
 /// The path of a scene entry: never a file, unique by id.
 pub fn scene_path(scene: &Scene, id: u64) -> String {
     format!("scene:{}-{id}", scene.word())
@@ -216,6 +261,75 @@ mod tests {
         );
         assert_eq!(Scene::from_path("scene:weather-1"), None);
         assert_eq!(Scene::from_path("C:\\videos\\clock.mp4"), None);
+    }
+
+    fn display(id: &str, left: i32, width: i32, height: i32, primary: bool) -> crate::Display {
+        let area = crate::pause::Area {
+            left,
+            top: 0,
+            right: left + width,
+            bottom: height,
+        };
+        crate::Display {
+            id: id.into(),
+            name: id.into(),
+            area,
+            work_area: crate::pause::Area {
+                bottom: height - 48,
+                ..area
+            },
+            refresh: 60,
+            scale: 1.0,
+            primary,
+        }
+    }
+
+    #[test]
+    fn one_display_shows_at_its_size() {
+        let a = display("A", 0, 2560, 1440, true);
+        let s = showing(Scene::Hills(HillsOptions::default()), &[&a], None).unwrap();
+        assert_eq!(s.size, (2560, 1440));
+        assert_eq!(s.area, a.area);
+        assert_eq!(s.work, a.work_area);
+    }
+
+    #[test]
+    fn same_on_several_uses_the_largest_and_the_main_one() {
+        let small = display("A", 0, 1920, 1080, true);
+        let big = display("B", 1920, 3840, 2160, false);
+        let s = showing(Scene::Clock(ClockOptions::default()), &[&big, &small], None).unwrap();
+        assert_eq!(s.size, (3840, 2160));
+        assert_eq!(s.area, small.area, "placed for the main display");
+        assert_eq!(s.work, small.work_area);
+    }
+
+    #[test]
+    fn spread_covers_all_with_the_clock_on_the_main_display() {
+        let left = display("A", -1920, 1920, 1080, false);
+        let main = display("B", 0, 1920, 1080, true);
+        let span = crate::pause::Area {
+            left: -1920,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let s = showing(
+            Scene::Clock(ClockOptions::default()),
+            &[&left, &main],
+            Some(span),
+        )
+        .unwrap();
+        assert_eq!(s.size, (3840, 1080));
+        assert_eq!(s.area, span);
+        assert_eq!(s.work, main.work_area);
+    }
+
+    #[test]
+    fn no_display_no_scene() {
+        assert_eq!(
+            showing(Scene::Hills(HillsOptions::default()), &[], None),
+            None
+        );
     }
 
     #[test]

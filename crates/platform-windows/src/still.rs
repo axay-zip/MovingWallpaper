@@ -50,6 +50,35 @@ pub fn make_thumbnail(media: &Path, out: &Path, max_side: u32) -> std::result::R
     })
 }
 
+/// A picture of a scene as it looks now, as a JPEG with its longer side at
+/// most `max_side`: for the still background and the settings window's tiles.
+pub fn make_scene_picture(
+    setup: crate::scene::SceneSetup,
+    out: &Path,
+    max_side: u32,
+) -> std::result::Result<(), String> {
+    let write = || -> Result<()> {
+        // Starts COM, which the picture encoder needs; left last.
+        let _runtime = MediaRuntime::start()?;
+        let device = create_device()?;
+        let world = crate::scene::RealWorld::default();
+        let mut source = crate::scene::SceneSource::new(&device, setup, world)?;
+        use crate::source::FrameSource;
+        let frame = source.next()?.ok_or_else(|| Failure::new(NO_PICTURES))?;
+        let picture = draw(
+            &device,
+            &mut None,
+            &frame,
+            limited(frame.look.size(), max_side.max(1)),
+        )?;
+        save(&picture, out)
+    };
+    write().map_err(|failure| {
+        tracing::warn!(cause = ?failure.cause, "cannot draw a scene: {}", failure.text);
+        failure.text
+    })
+}
+
 fn write_still(media: &Path, out: &Path, max_side: u32) -> Result<()> {
     // First, so that it is left last.
     let _runtime = MediaRuntime::start()?;

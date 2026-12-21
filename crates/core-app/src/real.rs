@@ -12,9 +12,11 @@ use engine::estimate::{self, Limits, Screen};
 use engine::fit::Shape;
 use engine::library::Wallpaper;
 use engine::pause::{AppWindow, Computer};
+use engine::scene::Scene;
 use engine::settings::{Quality, Settings};
 use platform_windows::background::{Background, WindowsBackend};
 use platform_windows::pipe::Server;
+use platform_windows::scene::SceneSetup;
 use platform_windows::{DesktopLayer, Session, SessionEvent, SessionOptions, Surface};
 use platform_windows::{optimize, probe};
 use protocol::{Inspection, Push, State, Usage};
@@ -77,6 +79,8 @@ pub struct Real {
     pub server: Option<Server>,
     pub quit_requested: bool,
     build: u32,
+    /// The scenes of the library by id, for their pictures.
+    scenes: Arc<Mutex<BTreeMap<u64, Scene>>>,
     /// Explorer's process id and the connection number it accepted.
     endpoint: Option<(u32, u32)>,
 }
@@ -111,8 +115,38 @@ impl Real {
             server,
             quit_requested: false,
             build: platform_windows::taskbar::windows_build(),
+            scenes: Arc::new(Mutex::new(BTreeMap::new())),
             endpoint: None,
         }
+    }
+
+    /// The size of a display's wallpaper window, if it has one.
+    fn surface_size(&self, display: &str) -> Option<(u32, u32)> {
+        let a = self.surfaces.get(display)?.area()?;
+        Some((
+            (a.right - a.left).max(1) as u32,
+            (a.bottom - a.top).max(1) as u32,
+        ))
+    }
+
+    /// What a still of a scene entry is drawn from, at a display's size.
+    fn scene_setup(&self, media: &Path, size: Option<(u32, u32)>) -> Option<SceneSetup> {
+        let scene = *self.scenes.lock().unwrap().get(&scene_id(media)?)?;
+        let size = size.unwrap_or((1920, 1080));
+        let area = engine::pause::Area {
+            left: 0,
+            top: 0,
+            right: size.0 as i32,
+            bottom: size.1 as i32,
+        };
+        Some(SceneSetup {
+            scene,
+            size,
+            area,
+            work: area,
+            dark: platform_windows::theme::apps_dark(),
+            reduced_motion: true,
+        })
     }
 
     /// The Explorer part next to the program: installed name first, then
@@ -192,6 +226,7 @@ impl Real {
     /// Makes the queued thumbnails one after another, then ends.
     fn start_thumbnail_worker(&self) {
         let (queue, hwnd) = (self.thumbnail_queue.clone(), self.hwnd);
+        let scenes = self.scenes.clone();
         let spawned = std::thread::Builder::new()
             .name("thumbnails".into())
             .spawn(move || {
@@ -201,7 +236,17 @@ impl Real {
                     };
                     // Written beside, then renamed: the window never sees half a picture.
                     let part = out.with_extension("part");
-                    if platform_windows::make_thumbnail(&media, &part, THUMBNAIL_SIDE).is_ok() {
+                    let made = match scene_id(&media)
+                        .and_then(|id| scenes.lock().unwrap().get(&id).copied())
+                    {
+                        Some(scene) => platform_windows::make_scene_picture(
+                            thumbnail_setup(scene),
+                            &part,
+                            THUMBNAIL_SIDE,
+                        ),
+                        None => platform_windows::make_thumbnail(&media, &part, THUMBNAIL_SIDE),
+                    };
+                    if made.is_ok() {
                         let _ = std::fs::rename(&part, &out);
                     }
                     let _ = std::fs::remove_file(&part);
@@ -277,6 +322,9 @@ impl Platform for Real {
     }
 
     fn inspect(&mut self, path: &Path, screens: &[Screen], quality: Quality) -> Option<Inspection> {
+        if scene_id(path).is_some() {
+            return Some(scene_inspection(screens));
+        }
         let media = match probe::describe(path) {
             Ok(media) => media,
             Err(why) => {
@@ -352,7 +400,22 @@ impl Platform for Real {
             return;
         }
         let surfaces = self.surfaces_for(displays);
-        let session = Session::start(&play.path, surfaces, options(play), at, tx);
+        let session = match &play.scene {
+            Some(shown) => Session::start_scene(
+                SceneSetup {
+                    scene: shown.scene,
+                    size: shown.size,
+                    area: shown.area,
+                    work: shown.work,
+                    dark: platform_windows::theme::apps_dark(),
+                    reduced_motion: platform_windows::scene::world::reduced_motion(),
+                },
+                surfaces,
+                options(play),
+                tx,
+            ),
+            None => Session::start(&play.path, surfaces, options(play), at, tx),
+        };
         self.sessions.insert(key, session);
         self.session_displays.insert(key, displays.to_vec());
     }
@@ -406,6 +469,7 @@ impl Platform for Real {
             self.still_count
         ));
         let display_name = display.to_string();
+        let scene = self.scene_setup(media, self.surface_size(display));
         let (display, media, background) = (
             display.to_string(),
             media.to_path_buf(),
@@ -417,7 +481,11 @@ impl Platform for Real {
             .name("still".into())
             .spawn(move || {
                 let _ = std::fs::create_dir_all(made.parent().unwrap_or(Path::new(".")));
-                let result = match platform_windows::make_still(&media, &made) {
+                let picture = match &scene {
+                    Some(setup) => platform_windows::make_scene_picture(*setup, &made, 3840),
+                    None => platform_windows::make_still(&media, &made),
+                };
+                let result = match picture {
                     Ok(()) => match background.lock().unwrap().set_still(&display, &made) {
                         Ok(_) => Ok(()),
                         Err(e) => {
@@ -558,10 +626,15 @@ impl Platform for Real {
             tracing::warn!("the folder for thumbnails cannot be made");
             return;
         }
+        *self.scenes.lock().unwrap() = library
+            .iter()
+            .filter_map(|w| Some((w.id, w.scene()?)))
+            .collect();
+        let dark = platform_windows::theme::apps_dark();
         let wanted: BTreeMap<u64, (PathBuf, PathBuf)> = library
             .iter()
             .filter(|w| w.is_supported())
-            .map(|w| (w.id, (w.path.clone(), folder.join(thumbnail_name(w)))))
+            .map(|w| (w.id, (w.path.clone(), folder.join(thumbnail_name(w, dark)))))
             .collect();
         // Pictures of wallpapers that are gone, or whose file changed.
         let keep: Vec<&PathBuf> = wanted.values().map(|(_, t)| t).collect();
@@ -701,14 +774,65 @@ fn free_name(folder: &Path, original: &Path, size: (u32, u32)) -> PathBuf {
 }
 
 /// `<id>-<hash of the file name>.jpg`: a changed file gets a new picture.
-fn thumbnail_name(w: &Wallpaper) -> String {
+/// A scene's thumbnail changes with its options and with light or dark.
+fn thumbnail_name(w: &Wallpaper, dark: bool) -> String {
+    let mut key = w.path.to_string_lossy().to_lowercase();
+    if let Some(scene) = w.scene() {
+        key.push_str(&format!("{scene:?}{dark}"));
+    }
     // FNV-1a: stable across versions, unlike the standard hasher.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in w.path.to_string_lossy().to_lowercase().bytes() {
+    for byte in key.bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     format!("{}-{hash:016x}.jpg", w.id)
+}
+
+/// The library id of a scene entry, from its path `scene:<word>-<id>`.
+fn scene_id(path: &Path) -> Option<u64> {
+    let text = path.to_str()?.strip_prefix("scene:")?;
+    text.rsplit_once('-')?.1.parse().ok()
+}
+
+/// A scene as a 16:9 tile shows it.
+fn thumbnail_setup(scene: Scene) -> SceneSetup {
+    let area = engine::pause::Area {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    SceneSetup {
+        scene,
+        size: (1920, 1080),
+        area,
+        work: area,
+        dark: platform_windows::theme::apps_dark(),
+        reduced_motion: true,
+    }
+}
+
+fn scene_inspection(screens: &[Screen]) -> Inspection {
+    let estimate = estimate::scene_estimate(screens);
+    let limits = probe::limits("scene");
+    let verdict = estimate::verdict(&estimate, &limits, Some(true));
+    Inspection {
+        media: engine::estimate::Media {
+            width: estimate.size.0,
+            height: estimate.size.1,
+            fps: 1.0,
+            codec: "scene".into(),
+            ten_bit: false,
+            file_bytes: 0,
+            kind: "scene".into(),
+        },
+        estimate,
+        limits,
+        hardware: Some(true),
+        verdict,
+        can_optimize: false,
+    }
 }
 
 /// `default-16x9-dawn.mp4` and so on, as `make-defaults` writes them.
@@ -719,4 +843,46 @@ fn default_name(shape: Shape, dark: bool) -> String {
         Shape::Tall9x16 => "9x16",
     };
     format!("default-{tag}-{}.mp4", if dark { "dusk" } else { "dawn" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine::library::Fit;
+    use engine::scene::{ClockOptions, Face};
+
+    fn entry(kind: &str, path: &str, scene: Option<Scene>) -> Wallpaper {
+        Wallpaper {
+            id: 3,
+            kind: kind.into(),
+            path: path.into(),
+            fit: Fit::default(),
+            speed: 1.0,
+            volume: 0.0,
+            scene,
+        }
+    }
+
+    #[test]
+    fn scene_ids_from_paths() {
+        assert_eq!(scene_id(Path::new("scene:clock-3")), Some(3));
+        assert_eq!(scene_id(Path::new("scene:calendar-12")), Some(12));
+        assert_eq!(scene_id(Path::new("C:\\videos\\clock-3.mp4")), None);
+        assert_eq!(scene_id(Path::new("scene:clock")), None);
+    }
+
+    #[test]
+    fn scene_thumbnails_follow_options_and_mode() {
+        let clock = Scene::Clock(ClockOptions::default());
+        let analogue = Scene::Clock(ClockOptions {
+            face: Face::Analogue,
+            ..ClockOptions::default()
+        });
+        let a = entry("scene", "scene:clock-3", Some(clock));
+        let b = entry("scene", "scene:clock-3", Some(analogue));
+        assert_ne!(thumbnail_name(&a, false), thumbnail_name(&b, false));
+        assert_ne!(thumbnail_name(&a, false), thumbnail_name(&a, true));
+        let video = entry("video", "C:\\v.mp4", None);
+        assert_eq!(thumbnail_name(&video, false), thumbnail_name(&video, true));
+    }
 }

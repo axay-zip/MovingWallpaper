@@ -218,3 +218,29 @@ fn failures_are_told_and_leave_no_file() {
     names.sort();
     assert_eq!(names, ["a.gif", "bad.gif", "out.jpg"]);
 }
+
+#[test]
+fn a_scene_picture_is_written() {
+    use engine::pause::Area;
+    use engine::scene::{CalendarOptions, Scene};
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("calendar.jpg");
+    let area = Area {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    let setup = crate::scene::SceneSetup {
+        scene: Scene::Calendar(CalendarOptions::default()),
+        size: (1920, 1080),
+        area,
+        work: area,
+        dark: false,
+        reduced_motion: true,
+    };
+    make_scene_picture(setup, &out, 480).unwrap();
+    let bytes = std::fs::read(&out).unwrap();
+    assert_eq!(&bytes[..2], &[0xFF, 0xD8], "a JPEG");
+    assert!(bytes.len() > 2_000);
+}

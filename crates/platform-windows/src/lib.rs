@@ -34,4 +34,4 @@ pub use displays::{displays, enable_dpi_awareness};
 pub use engine::{Changes, Display, plan_changes};
 pub use session::{FrameLimiter, Session, SessionEvent, SessionOptions};
 pub use source::{Failure, Frame, FrameSource, check_size};
-pub use still::{make_still, make_thumbnail};
+pub use still::{make_scene_picture, make_still, make_thumbnail};

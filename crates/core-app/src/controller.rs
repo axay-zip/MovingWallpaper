@@ -13,7 +13,7 @@ use engine::library::{Fit, Wallpaper};
 use engine::pause::{
     AppWindow, Area, Computer, Decision, Machine, Reason, Step, decide, taskbar_strip_shows,
 };
-use engine::scene::{Scene, scene_path};
+use engine::scene::{Scene, ScenePlay, scene_path, showing};
 use engine::settings::{Quality, Settings, Spread};
 use engine::taskbar::{
     Appearance, Command, Look, Method, PartStatus, Special, appearance_for, combined, method_for,
@@ -39,6 +39,8 @@ pub struct Play {
     pub span: Option<Area>,
     /// 0 for every session but the one of the display that is heard.
     pub volume: f32,
+    /// For a scene the app draws itself: what and where.
+    pub scene: Option<ScenePlay>,
 }
 
 /// What the controller needs from the computer. One method per action.
@@ -404,6 +406,21 @@ impl<P: Platform> Controller<P> {
     pub fn windows_theme_changed(&mut self) {
         if self.follow_windows_mode() {
             self.platform.make_thumbnails(&self.settings.library);
+            self.refresh();
+        }
+        // Scenes are drawn again in the new colours.
+        let scenes: Vec<usize> = (0..self.sessions.len())
+            .rev()
+            .filter(|i| {
+                self.wallpaper(self.sessions[*i].wallpaper)
+                    .is_some_and(Wallpaper::is_scene)
+            })
+            .collect();
+        if !scenes.is_empty() {
+            for i in scenes {
+                let s = self.sessions.remove(i);
+                self.end_session(s);
+            }
             self.refresh();
         }
         // Windows 10 redraws its taskbar with the new colours.
@@ -1079,6 +1096,11 @@ impl<P: Platform> Controller<P> {
         let span = (self.settings.spread == Spread::Span)
             .then(|| union(self.displays.iter().map(|d| d.area)))
             .flatten();
+        let group: Vec<&Display> = self
+            .displays
+            .iter()
+            .filter(|d| displays.contains(&d.id))
+            .collect();
         Play {
             path: w.path.clone(),
             gif: w.kind == "gif",
@@ -1087,6 +1109,7 @@ impl<P: Platform> Controller<P> {
             fit: w.fit,
             span,
             volume: self.volume_for(w, displays),
+            scene: w.scene().and_then(|scene| showing(scene, &group, span)),
         }
     }
 

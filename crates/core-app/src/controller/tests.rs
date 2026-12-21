@@ -52,6 +52,7 @@ struct Fake {
     thumbs: BTreeMap<u64, String>,
     build: u32,
     front: Option<Special>,
+    last_play: Option<Play>,
     attach: Result<(), String>,
 }
 
@@ -78,6 +79,7 @@ impl Fake {
             thumbs: BTreeMap::new(),
             build: 19045,
             front: None,
+            last_play: None,
             attach: Ok(()),
         }
     }
@@ -174,6 +176,7 @@ impl Platform for Fake {
         self.volumes.insert(key, play.volume);
     }
     fn start(&mut self, key: Key, play: &Play, displays: &[String], at: i64) {
+        self.last_play = Some(play.clone());
         self.volumes.insert(key, play.volume);
         self.calls
             .push(Call::Start(key, play.path.clone(), displays.to_vec(), at));
@@ -1736,4 +1739,61 @@ fn scene_never_missing() {
         "{:?}",
         c.state().problems
     );
+}
+
+#[test]
+fn a_scene_session_knows_where_it_shows() {
+    use engine::scene::{ClockOptions, Scene};
+    let d = display_with_taskbar();
+    let mut c = controller(playing_settings(std::slice::from_ref(&d)), vec![d.clone()]);
+    c.launch(Launch::Background, None);
+    let clock = Scene::Clock(ClockOptions::default());
+    c.request(Request::AddScene(clock));
+    c.request(Request::Apply {
+        id: 3,
+        displays: vec![],
+        confirmed: true,
+    });
+    let play = c.platform.last_play.clone().unwrap();
+    let shown = play.scene.expect("a scene session");
+    assert_eq!(shown.scene, clock);
+    assert_eq!(shown.size, (1920, 1080));
+    assert_eq!(shown.work, d.work_area);
+}
+
+#[test]
+fn a_video_session_has_no_scene() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    assert_eq!(c.platform.last_play.clone().unwrap().scene, None);
+}
+
+#[test]
+fn theme_change_restarts_scene_sessions() {
+    use engine::scene::{HillsOptions, Scene};
+    let d = display("A", 0, true);
+    let mut c = controller(playing_settings(std::slice::from_ref(&d)), vec![d]);
+    c.launch(Launch::Background, None);
+    c.request(Request::AddScene(Scene::Hills(HillsOptions::default())));
+    c.request(Request::Apply {
+        id: 3,
+        displays: vec![],
+        confirmed: true,
+    });
+    let starts = c.platform.starts().len();
+    c.windows_theme_changed();
+    assert_eq!(
+        c.platform.starts().len(),
+        starts + 1,
+        "drawn again in the new colours"
+    );
+}
+
+#[test]
+fn theme_change_leaves_video_sessions_alone() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    let starts = c.platform.starts().len();
+    c.windows_theme_changed();
+    assert_eq!(c.platform.starts().len(), starts);
 }

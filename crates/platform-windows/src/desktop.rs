@@ -196,7 +196,7 @@ impl Surface {
     }
 
     /// The part of the screen it covers now. `None` if the window is gone.
-    pub(crate) fn area(&self) -> Option<Area> {
+    pub fn area(&self) -> Option<Area> {
         area_on_screen(Win(self.hwnd)).filter(|_| self.exists())
     }
 }
