@@ -13,6 +13,8 @@ SetCompressor /SOLID lzma
 
 !include MUI2.nsh
 !include LogicLib.nsh
+!include WordFunc.nsh
+!include FileFunc.nsh
 
 !searchparse /file "..\branding.toml" `name = "` APP_NAME `"`
 !searchparse /file "..\branding.toml" `identifier = "` APP_ID `"`
@@ -47,6 +49,9 @@ VIAddVersionKey "LegalCopyright" "MIT licence"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${CORE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Start ${APP_NAME} now"
 
+; Says what this run does: a first install, a repair, an update or going back.
+Var Change
+!define MUI_WELCOMEPAGE_TEXT "$Change$\r$\n$\r$\n$_CLICK"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\LICENSE"
 !insertmacro MUI_PAGE_DIRECTORY
@@ -84,6 +89,32 @@ VIAddVersionKey "LegalCopyright" "MIT licence"
   nsExec::Exec 'taskkill /F /IM "${WINDOW}"'
   Pop $0
 !macroend
+
+Function .onInit
+  ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "DisplayVersion"
+  ${If} $0 == ""
+    StrCpy $Change "This installs ${APP_NAME} ${APP_VERSION}."
+    Return
+  ${EndIf}
+  ${VersionCompare} "$0" "${APP_VERSION}" $1
+  ${If} $1 == 0
+    StrCpy $Change "${APP_NAME} ${APP_VERSION} is installed already. Going on repairs it; your settings stay."
+  ${ElseIf} $1 == 2
+    StrCpy $Change "This updates ${APP_NAME} from version $0 to ${APP_VERSION}. Your settings stay."
+  ${Else}
+    ; A newer version is installed: going back is asked first, and a silent
+    ; run refuses it unless told /DOWNGRADE.
+    ${GetParameters} $2
+    ClearErrors
+    ${GetOptions} $2 "/DOWNGRADE" $3
+    ${If} ${Errors}
+      MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "A newer version of ${APP_NAME} ($0) is installed. Go back to version ${APP_VERSION}? Settings that only the newer version knows may be lost." /SD IDNO IDYES back
+      Abort
+      back:
+    ${EndIf}
+    StrCpy $Change "This takes ${APP_NAME} back from version $0 to ${APP_VERSION}."
+  ${EndIf}
+FunctionEnd
 
 Section "Install"
   !insertmacro StopRunning
