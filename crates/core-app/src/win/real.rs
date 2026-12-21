@@ -23,8 +23,8 @@ use protocol::{Inspection, Push, State, Usage};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_HIDE, ShowWindow};
 
+use super::{WM_OPTIMIZE, WM_SESSION, WM_STILL, WM_THUMBNAILS};
 use crate::controller::{Key, Platform, Play};
-use crate::{WM_OPTIMIZE, WM_SESSION, WM_STILL, WM_THUMBNAILS};
 use engine::taskbar::{Appearance, Command, PartInit, Special};
 
 /// Where the app keeps its things and what it is called.
@@ -684,7 +684,7 @@ impl Platform for Real {
         // A copy being made is left unfinished; its part is removed next time.
         self.cancel_copy.store(true, Ordering::Relaxed);
         self.quit_requested = true;
-        self.post(crate::WM_QUIT_APP);
+        self.post(super::WM_QUIT_APP);
     }
 
     fn windows_build(&self) -> u32 {

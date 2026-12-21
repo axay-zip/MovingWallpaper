@@ -18,7 +18,7 @@ use windows::core::{GUID, HSTRING};
 use crate::source::Failure;
 use crate::video::MediaRuntime;
 
-pub const STOPPED: &str = "Making the smaller copy was stopped";
+pub use engine::library::COPY_STOPPED as STOPPED;
 pub const NO_SPACE: &str = "There is not enough free disk space for the smaller copy";
 pub const NO_ENCODER: &str = "This computer has no encoder for smaller copies";
 const FAILED: &str = "The smaller copy could not be made";

@@ -319,7 +319,7 @@ impl<P: Platform> Controller<P> {
                 self.platform.save(&self.settings);
                 self.platform.make_thumbnails(&self.settings.library);
             }
-            Err(why) if why == platform_windows::optimize::STOPPED => {}
+            Err(why) if why == engine::library::COPY_STOPPED => {}
             Err(why) => {
                 self.problems.insert(id, why);
             }
@@ -1132,8 +1132,7 @@ impl<P: Platform> Controller<P> {
     /// The wallpaper's volume if it shows on the display that is heard and
     /// that display plays; otherwise 0.
     fn volume_for(&self, w: &Wallpaper, displays: &[String]) -> f32 {
-        let Some(heard) = platform_windows::sound::choose_sound(&self.displays, &self.settings)
-        else {
+        let Some(heard) = engine::sound::choose_sound(&self.displays, &self.settings) else {
             return 0.0;
         };
         let playing = self.phases.get(&heard).is_none_or(|p| *p == Phase::Play);

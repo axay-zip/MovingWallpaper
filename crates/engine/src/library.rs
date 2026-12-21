@@ -4,6 +4,9 @@ use crate::scene::Scene;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// What making a smaller copy ends with when the person stopped it.
+pub const COPY_STOPPED: &str = "Making the smaller copy was stopped";
+
 pub const SPEED_MIN: f32 = 0.25;
 pub const SPEED_MAX: f32 = 4.0;
 

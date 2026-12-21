@@ -1029,7 +1029,7 @@ fn a_failed_copy_is_told_and_a_stopped_one_is_not() {
     let mut c = controller(playing_settings(&two()), two());
     c.launch(Launch::Background, None);
     optimize(&mut c, 1);
-    c.optimized(1, Err(platform_windows::optimize::STOPPED.into()));
+    c.optimized(1, Err(engine::library::COPY_STOPPED.into()));
     assert_eq!(c.state().problems.get(&1), None);
     optimize(&mut c, 1);
     c.optimized(

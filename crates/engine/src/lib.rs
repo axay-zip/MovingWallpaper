@@ -10,6 +10,7 @@ pub mod pacing;
 pub mod pause;
 pub mod scene;
 pub mod settings;
+pub mod sound;
 pub mod taskbar;
 
 pub use display::{Changes, Display, plan_changes};

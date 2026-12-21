@@ -13,8 +13,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use engine::Display;
-use engine::settings::{Settings, Spread};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
@@ -37,29 +35,6 @@ const OPEN_LIMIT: Duration = Duration::from_secs(2);
 /// After the sound device is gone, how often another one is looked for.
 const RETRY: Duration = Duration::from_millis(500);
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
-
-/// The display whose wallpaper is heard, or `None` when it is silent. Only
-/// one display ever plays sound: the chosen one, or the primary one when
-/// none is chosen or the chosen one is not connected. When one picture is
-/// spread over all displays, it is the primary display's wallpaper.
-pub fn choose_sound(displays: &[Display], s: &Settings) -> Option<String> {
-    let primary = displays.iter().find(|d| d.primary).or(displays.first())?;
-    let chosen = s
-        .sound_display
-        .as_ref()
-        .filter(|id| displays.iter().any(|d| &d.id == *id));
-    let display = match (s.spread, chosen) {
-        (Spread::Span, _) | (_, None) => &primary.id,
-        (_, Some(id)) => id,
-    };
-    let wallpaper = s
-        .assigned
-        .get(&primary.id)
-        .filter(|_| s.spread == Spread::Span);
-    let wallpaper = wallpaper.or_else(|| s.assigned.get(display))?;
-    let w = s.library.iter().find(|w| w.id == *wallpaper)?;
-    (w.volume > 0.0 && w.volume.is_finite()).then(|| display.clone())
-}
 
 /// Where the clock stood when the sound thread last looked.
 #[derive(Clone, Copy)]

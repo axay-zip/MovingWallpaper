@@ -8,7 +8,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-use crate::WM_TRAY;
+use super::WM_TRAY;
 
 pub const OPEN: usize = 1;
 pub const PAUSE: usize = 2;
@@ -101,7 +101,7 @@ impl Tray {
 
 /// The logo's small version, 32 x 32 RGBA, made with the rest of the
 /// artwork in `assets/logo`.
-const TRAY_RGBA: &[u8] = include_bytes!("../../../assets/logo/tray-32.rgba");
+const TRAY_RGBA: &[u8] = include_bytes!("../../../../assets/logo/tray-32.rgba");
 
 fn logo_icon() -> Result<Icon, String> {
     Icon::from_rgba(TRAY_RGBA.to_vec(), 32, 32).map_err(|e| e.to_string())
