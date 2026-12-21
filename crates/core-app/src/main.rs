@@ -724,6 +724,29 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
 mod tests {
     use super::*;
 
+    /// The value of the first `"version": "..."` in a JSON file.
+    fn version_in(json: &str) -> Option<&str> {
+        let after = json.split_once("\"version\"")?.1;
+        let value = after.split_once(':')?.1.trim_start().strip_prefix('"')?;
+        value.split_once('"').map(|(v, _)| v)
+    }
+
+    #[test]
+    fn version_is_read_from_json() {
+        assert_eq!(version_in(r#"{ "name": "x", "version": "1.2.3" }"#), Some("1.2.3"));
+        assert_eq!(version_in(r#"{"version":"0.0.1","other":"version"}"#), Some("0.0.1"));
+        assert_eq!(version_in(r#"{ "name": "x" }"#), None);
+    }
+
+    #[test]
+    fn one_version_everywhere() {
+        let app = env!("CARGO_PKG_VERSION");
+        let package = include_str!("../../../settings-ui/package.json");
+        let tauri = include_str!("../../../settings-ui/src-tauri/tauri.conf.json");
+        assert_eq!(version_in(package), Some(app), "settings-ui/package.json");
+        assert_eq!(version_in(tauri), Some(app), "settings-ui/src-tauri/tauri.conf.json");
+    }
+
     #[test]
     fn the_brand_comes_from_branding_toml() {
         let (name, identifier) = brand();
