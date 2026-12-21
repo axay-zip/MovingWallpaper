@@ -29,6 +29,7 @@ export function mockState(): State {
       assigned: { 'display-1': 1 },
       wallpaper_on: true,
       same_background_everywhere: false,
+      last_version: '0.1.0',
       taskbar: {
         on: false,
         explorer_part: false,
@@ -65,6 +66,7 @@ export function mockState(): State {
     problems: {},
     thumbnails: {},
     still_note: null,
+    updated_from: null,
     taskbar: { method: 'accent', status: { kind: 'failed', reason: 'An example reason.' }, build: 19045 },
   }
 }
@@ -137,6 +139,9 @@ export function mockBridge({
         case 'set_wallpaper':
           state.settings.library = state.settings.library.map((w) => (w.id === r.data.id ? r.data : w))
           return reply({ type: 'state', data: state })
+        case 'seen_update':
+          state.updated_from = null
+          return reply({ type: 'state', data: structuredClone(state) })
         case 'get_state':
         case 'apply':
         case 'add_files':

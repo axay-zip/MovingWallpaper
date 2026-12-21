@@ -196,6 +196,8 @@ pub enum Request {
     SetWallpaper(Wallpaper),
     /// A scene the app draws itself joins the library.
     AddScene(Scene),
+    /// The person has seen the note about an update.
+    SeenUpdate,
     SetSettings(SettingsPatch),
     Pause(bool),
     Optimize(u64),
@@ -216,6 +218,7 @@ pub const REQUEST_NAMES: &[&str] = &[
     "clear",
     "set_wallpaper",
     "add_scene",
+    "seen_update",
     "set_settings",
     "pause",
     "optimize",
@@ -303,6 +306,9 @@ pub struct State {
     pub settings: Settings,
     #[serde(default)]
     pub taskbar: TaskbarState,
+    /// The version the app was updated from, until the person has seen it.
+    #[serde(default)]
+    pub updated_from: Option<String>,
     pub displays: Vec<Display>,
     pub usage: Usage,
     pub limits: Limits,
@@ -698,6 +704,7 @@ mod tests {
         settings.assigned.insert("d1".into(), 3);
         State {
             settings,
+            updated_from: Some("0.0.9".into()),
             taskbar: TaskbarState {
                 method: Method::ExplorerPart,
                 status: TaskbarStatus::TurnedOff("Explorer stopped twice.".into()),
@@ -797,6 +804,7 @@ mod tests {
             Request::Clear(vec!["d1".into(), "d2".into()]),
             Request::SetWallpaper(wallpaper()),
             Request::AddScene(Scene::Clock(engine::scene::ClockOptions::default())),
+            Request::SeenUpdate,
             Request::SetSettings(SettingsPatch::default()),
             Request::SetSettings(SettingsPatch {
                 theme: Some(Theme::Dark),

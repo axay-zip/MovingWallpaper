@@ -38,6 +38,13 @@ describe('Settings', () => {
     expect(() => control('My virtual desktops all show the same background')).toThrow()
   })
 
+  it('says where new versions come from', () => {
+    const core = mockState()
+    show(Settings, { bridge: mockBridge({ reachable: true, state: core }), core, onstate: () => {} })
+    expect(text()).toContain('github.com/axay-zip/MovingWallpaper/releases')
+    expect(text()).toMatch(/never\s+goes online/)
+  })
+
   it('shows the version and the open-source notices', () => {
     const core = mockState()
     show(Settings, { bridge: mockBridge({ reachable: true, state: core }), core, onstate: () => {} })

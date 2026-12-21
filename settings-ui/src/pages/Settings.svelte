@@ -74,6 +74,11 @@
   <div class="group about">
     <h3>About</h3>
     <p>Version {__APP_VERSION__}</p>
+    <p class="note">
+      The app never goes online, so it cannot tell you about new versions. They are at
+      <span class="address">github.com/axay-zip/MovingWallpaper/releases</span>. Running a newer installer updates the
+      app and keeps your settings.
+    </p>
     <details>
       <summary>Open-source notices</summary>
       <pre>{notices}</pre>
@@ -97,6 +102,10 @@
 
   .about p {
     margin: 0 0 8px;
+  }
+
+  .address {
+    user-select: all;
   }
 
   summary {

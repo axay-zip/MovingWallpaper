@@ -85,6 +85,7 @@
       "assigned": {
         "d1": 3
       },
+      "last_version": "",
       "library": [
         {
           "fit": "contain",
@@ -136,6 +137,7 @@
     "thumbnails": {
       "3": "thumbnails\\3.jpg"
     },
+    "updated_from": "0.0.9",
     "usage": {
       "cpu": 0.5,
       "graphics": 314572800,

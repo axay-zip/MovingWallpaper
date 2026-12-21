@@ -1179,8 +1179,14 @@ fn scene_cost() {
             reduced_motion: false,
         };
         let session = Session::start_scene(setup, windows.surfaces.clone(), options(), sender);
-        assert!(matches!(events.recv_timeout(LONG), Ok(SessionEvent::Started)));
-        assert!(matches!(events.recv_timeout(LONG), Ok(SessionEvent::FirstFrame { .. })));
+        assert!(matches!(
+            events.recv_timeout(LONG),
+            Ok(SessionEvent::Started)
+        ));
+        assert!(matches!(
+            events.recv_timeout(LONG),
+            Ok(SessionEvent::FirstFrame { .. })
+        ));
         // Past the first drawing of the hills' layers.
         std::thread::sleep(Duration::from_secs(3));
         let (before, frames_before) = (cpu(), session.shared.drawn.lock().unwrap().len());

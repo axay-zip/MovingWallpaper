@@ -94,6 +94,8 @@ export interface Settings {
   wallpaper_on: boolean
   same_background_everywhere: boolean
   taskbar: TaskbarSettings
+  /** The version of the app that last ran. */
+  last_version: string
 }
 
 export type Look = 'normal' | 'clear' | 'opaque' | 'acrylic' | 'blur'
@@ -156,6 +158,8 @@ export interface State {
   /** Why the still background could not be set, if it could not. */
   still_note: string | null
   taskbar: TaskbarState
+  /** The version the app was updated from, until the note is seen. */
+  updated_from: string | null
 }
 
 /** How the taskbar look is applied on this Windows. */
@@ -232,6 +236,7 @@ export type Request =
   | { type: 'clear'; data: string[] }
   | { type: 'set_wallpaper'; data: Wallpaper }
   | { type: 'add_scene'; data: Scene }
+  | { type: 'seen_update' }
   | { type: 'set_settings'; data: SettingsPatch }
   | { type: 'pause'; data: boolean }
   | { type: 'optimize'; data: number }

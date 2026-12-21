@@ -62,6 +62,8 @@ pub struct Settings {
     /// used while there are several.
     pub same_background_everywhere: bool,
     pub taskbar: TaskbarSettings,
+    /// The version of the app that last ran, to note an update once.
+    pub last_version: String,
 }
 
 impl Default for Settings {
@@ -84,6 +86,7 @@ impl Default for Settings {
             wallpaper_on: true,
             same_background_everywhere: false,
             taskbar: TaskbarSettings::default(),
+            last_version: String::new(),
         }
     }
 }

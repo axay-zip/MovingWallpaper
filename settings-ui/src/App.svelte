@@ -6,6 +6,8 @@
   import Performance from './pages/Performance.svelte'
   import Settings from './pages/Settings.svelte'
   import Taskbar from './pages/Taskbar.svelte'
+  import UpdateNote from './components/UpdateNote.svelte'
+  import changes from '../../CHANGES.md?raw'
   import Welcome from './pages/Welcome.svelte'
   import type { State } from './lib/protocol'
   import { applyLook, resolveTheme, systemIsDark } from './lib/theme'
@@ -133,6 +135,9 @@
     {:else if status === 'connecting'}
       <p class="quiet" aria-live="polite">Connecting…</p>
     {:else if core}
+      {#if page !== 'welcome'}
+        <UpdateNote {bridge} {core} version={__APP_VERSION__} {changes} onstate={(s) => (core = s)} />
+      {/if}
       {#if page === 'welcome'}
         <Welcome {bridge} {core} {host} {textScale} onstate={(s) => (core = s)} onlibrary={() => (page = 'library')} />
       {:else if page === 'library'}

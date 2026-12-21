@@ -733,8 +733,14 @@ mod tests {
 
     #[test]
     fn version_is_read_from_json() {
-        assert_eq!(version_in(r#"{ "name": "x", "version": "1.2.3" }"#), Some("1.2.3"));
-        assert_eq!(version_in(r#"{"version":"0.0.1","other":"version"}"#), Some("0.0.1"));
+        assert_eq!(
+            version_in(r#"{ "name": "x", "version": "1.2.3" }"#),
+            Some("1.2.3")
+        );
+        assert_eq!(
+            version_in(r#"{"version":"0.0.1","other":"version"}"#),
+            Some("0.0.1")
+        );
         assert_eq!(version_in(r#"{ "name": "x" }"#), None);
     }
 
@@ -744,7 +750,11 @@ mod tests {
         let package = include_str!("../../../settings-ui/package.json");
         let tauri = include_str!("../../../settings-ui/src-tauri/tauri.conf.json");
         assert_eq!(version_in(package), Some(app), "settings-ui/package.json");
-        assert_eq!(version_in(tauri), Some(app), "settings-ui/src-tauri/tauri.conf.json");
+        assert_eq!(
+            version_in(tauri),
+            Some(app),
+            "settings-ui/src-tauri/tauri.conf.json"
+        );
     }
 
     #[test]

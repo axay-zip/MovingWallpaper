@@ -1797,3 +1797,35 @@ fn theme_change_leaves_video_sessions_alone() {
     c.windows_theme_changed();
     assert_eq!(c.platform.starts().len(), starts);
 }
+
+// --- Version notes ---------------------------------------------------------
+
+#[test]
+fn an_update_is_noted_once() {
+    let mut s = playing_settings(&two());
+    s.last_version = "0.0.9".into();
+    let mut c = controller(s, two());
+    c.launch(Launch::Background, None);
+    assert_eq!(c.state().updated_from, Some("0.0.9".into()));
+    assert_eq!(c.settings().last_version, env!("CARGO_PKG_VERSION"));
+    assert!(c.platform.calls.contains(&Call::Save));
+    c.request(Request::SeenUpdate);
+    assert_eq!(c.state().updated_from, None);
+}
+
+#[test]
+fn a_first_start_has_no_update_note() {
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    assert_eq!(c.state().updated_from, None);
+    assert_eq!(c.settings().last_version, env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
+fn the_same_version_has_no_update_note() {
+    let mut s = playing_settings(&two());
+    s.last_version = env!("CARGO_PKG_VERSION").into();
+    let mut c = controller(s, two());
+    c.launch(Launch::Background, None);
+    assert_eq!(c.state().updated_from, None);
+}

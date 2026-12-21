@@ -222,6 +222,8 @@ pub struct Controller<P: Platform> {
     /// The last command sent to the Explorer part.
     sent: Option<Command>,
     explorer_guard: Guard,
+    /// The version the app was updated from, until the person saw the note.
+    updated_from: Option<String>,
     /// The taskbar was nudged for the current connection.
     nudged: bool,
     /// The Explorer part has shown the look since connecting.
@@ -261,6 +263,7 @@ impl<P: Platform> Controller<P> {
             explorer_guard: Guard::new(),
             nudged: false,
             shown: false,
+            updated_from: None,
         }
     }
 
@@ -377,6 +380,13 @@ impl<P: Platform> Controller<P> {
     /// Starts up. `crashed` holds a reason when earlier runs kept crashing:
     /// then nothing plays until the person resumes.
     pub fn launch(&mut self, how: Launch, crashed: Option<String>) {
+        let version = env!("CARGO_PKG_VERSION");
+        if self.settings.last_version != version {
+            let before = std::mem::replace(&mut self.settings.last_version, version.into());
+            // An empty one is a first start, or a version from before this note.
+            self.updated_from = (!before.is_empty()).then_some(before);
+            self.platform.save(&self.settings);
+        }
         self.platform
             .set_start_with_computer(self.settings.start_with_computer);
         self.platform
@@ -1138,6 +1148,7 @@ impl<P: Platform> Controller<P> {
             problems: self.problems.clone(),
             thumbnails: self.platform.thumbnails(),
             still_note: self.still_note.clone(),
+            updated_from: self.updated_from.clone(),
             taskbar: TaskbarState {
                 method: method_for(
                     self.platform.windows_build(),
@@ -1159,6 +1170,10 @@ impl<P: Platform> Controller<P> {
                 }
                 self.platform.save(&self.settings);
                 self.platform.make_thumbnails(&self.settings.library);
+                self.state_reply()
+            }
+            Request::SeenUpdate => {
+                self.updated_from = None;
                 self.state_reply()
             }
             Request::AddScene(scene) => {
