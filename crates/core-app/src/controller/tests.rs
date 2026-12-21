@@ -1732,7 +1732,7 @@ fn scene_never_missing() {
     c.windows_changed();
     advance(&mut c, 31_000);
     assert!(
-        c.state().problems.get(&3).is_none(),
+        !c.state().problems.contains_key(&3),
         "{:?}",
         c.state().problems
     );
