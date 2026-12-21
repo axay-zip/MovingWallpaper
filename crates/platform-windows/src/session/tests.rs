@@ -1137,3 +1137,59 @@ fn a_scene_plays_through_a_session() {
     );
     drop(session);
 }
+
+/// Measures what scenes cost: run by hand, in release mode,
+/// `cargo test --release -p platform-windows scene_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "takes a minute; a measurement, not a check"]
+fn scene_cost() {
+    use engine::scene::{ClockOptions, HillsOptions, Scene};
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let cpu = || {
+        let (mut a, mut b, mut kernel, mut user) = (
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+        );
+        unsafe { GetProcessTimes(GetCurrentProcess(), &mut a, &mut b, &mut kernel, &mut user) }
+            .unwrap();
+        let ticks = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
+        ticks(kernel) + ticks(user)
+    };
+    for (name, scene) in [
+        (
+            "clock with seconds",
+            Scene::Clock(ClockOptions {
+                seconds: true,
+                ..ClockOptions::default()
+            }),
+        ),
+        ("hills, mouse still", Scene::Hills(HillsOptions::default())),
+    ] {
+        let windows = HiddenWindows::row(1);
+        let (sender, events) = channel();
+        let setup = crate::scene::SceneSetup {
+            scene,
+            size: (1920, 1080),
+            area: area(0, 0, 1920, 1080),
+            work: area(0, 0, 1920, 1040),
+            dark: true,
+            reduced_motion: false,
+        };
+        let session = Session::start_scene(setup, windows.surfaces.clone(), options(), sender);
+        assert!(matches!(events.recv_timeout(LONG), Ok(SessionEvent::Started)));
+        assert!(matches!(events.recv_timeout(LONG), Ok(SessionEvent::FirstFrame { .. })));
+        // Past the first drawing of the hills' layers.
+        std::thread::sleep(Duration::from_secs(3));
+        let (before, frames_before) = (cpu(), session.shared.drawn.lock().unwrap().len());
+        let seconds = 30;
+        std::thread::sleep(Duration::from_secs(seconds));
+        let used = cpu() - before;
+        let frames = session.shared.drawn.lock().unwrap().len() - frames_before;
+        let share = used as f64 / (seconds as f64 * 10_000_000.0) * 100.0;
+        println!("{name}: {frames} frames drawn in {seconds} s, processor {share:.3}% of one core");
+        drop(session);
+    }
+}
