@@ -40,6 +40,11 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# Drawing the hills is slow without it, and so were its tests. Overflow and
+# debug checks stay on.
+[profile.dev.package.engine]
+opt-level = 2
+
 [workspace.lints.cargo]
 # Crates take these up in later tasks.
 unused_workspace_dependencies = "allow"
