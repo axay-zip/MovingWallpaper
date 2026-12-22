@@ -1,10 +1,10 @@
-//! What a scene asks of the computer: the time, the mouse, and Windows'
-//! own way of writing times, dates and weekday names. A trait, so tests can
-//! pretend.
+//! The time, the mouse, and Windows' own way of writing times, dates and
+//! weekday names, for the scenes.
 
 use std::time::Instant;
 
 use engine::scene::clock::LocalTime;
+use engine::scene::show::World;
 use windows::Win32::Foundation::{FILETIME, POINT, SYSTEMTIME};
 use windows::Win32::Globalization::*;
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -14,25 +14,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW,
 };
 use windows::core::{HSTRING, PCWSTR};
-
-pub trait World: Send {
-    /// 100-nanosecond ticks since the scene started.
-    fn elapsed(&self) -> i64;
-    /// The local time `ahead_ms` from now.
-    fn local(&self, ahead_ms: u64) -> LocalTime;
-    /// The mouse, in screen pixels.
-    fn cursor(&self) -> (i32, i32);
-    /// `hours24`: `None` as Windows writes the time.
-    fn time_text(&self, t: &LocalTime, hours24: Option<bool>, seconds: bool) -> String;
-    /// Weekday, day and month, as Windows writes them.
-    fn date_text(&self, t: &LocalTime) -> String;
-    /// Month and year, as Windows writes them.
-    fn month_title(&self, t: &LocalTime) -> String;
-    /// 0 Monday to 6 Sunday.
-    fn first_day_of_week(&self) -> u8;
-    /// Short weekday names, starting with the first day of the week.
-    fn weekday_labels(&self) -> [String; 7];
-}
 
 /// Windows' animation effects are off (Settings > Accessibility > Visual effects).
 pub fn reduced_motion() -> bool {

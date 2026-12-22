@@ -10,6 +10,7 @@ pub mod layout;
 pub mod mesh;
 mod pond;
 mod sea;
+pub mod show;
 
 use art::{Op, P};
 use clock::LocalTime;

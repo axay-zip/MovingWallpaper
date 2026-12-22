@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 use engine::pause::Area;
 use engine::scene::art::Op;
 use engine::scene::mesh::{Mesh, Vertex};
+use engine::scene::show::Front;
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
 use windows::Win32::Graphics::Direct3D::{D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, ID3DBlob};
 use windows::Win32::Graphics::Direct3D11::*;
@@ -17,32 +18,6 @@ use windows::core::{Interface, PCSTR, Result, s};
 
 use front::Writer;
 
-/// The clock or calendar on top. It changes at most once a second, so it is
-/// kept as a picture of its own and not drawn again for every frame.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Front {
-    /// Everything of it lies in here.
-    pub area: Area,
-    pub ops: Vec<Op>,
-}
-
-impl Front {
-    /// `ops` drawn in `place`, with room for rims and shadows that reach a
-    /// little further, but not past the picture `whole`.
-    pub fn new(place: Area, whole: Area, ops: Vec<Op>) -> Front {
-        let edge = (place.bottom - place.top) / 40 + 2;
-        let area = Area {
-            left: (place.left - edge).max(whole.left),
-            top: (place.top - edge).max(whole.top),
-            right: (place.right + edge).min(whole.right),
-            bottom: (place.bottom + edge).min(whole.bottom),
-        };
-        Front { area, ops }
-    }
-}
-
-/// The `shape` of the quad that shows the clock or calendar.
-const FRONT: f32 = 4.0;
 /// The buffers grow in steps of this many bytes.
 const STEP: usize = 64 * 1024;
 
@@ -205,7 +180,7 @@ impl Painter {
         let (width, height) = (desc.Width, desc.Height);
         self.mesh.build((width, height), back);
         if self.front.is_some() {
-            self.add_front(front.area);
+            self.mesh.add_picture(front.area);
         }
         let vertices = fill(
             &self.device,
@@ -313,22 +288,6 @@ impl Painter {
                 .CreateShaderResourceView(&texture, None, Some(&mut view))?;
             Ok((texture, view.expect("a view")))
         }
-    }
-
-    fn add_front(&mut self, a: Area) {
-        let base = self.mesh.vertices.len() as u32;
-        let (w, h) = ((a.right - a.left) as f32, (a.bottom - a.top) as f32);
-        for (x, y) in [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)] {
-            self.mesh.vertices.push(Vertex {
-                at: [a.left as f32 + x, a.top as f32 + y],
-                local: [x, y],
-                shape: FRONT,
-                ..Vertex::default()
-            });
-        }
-        self.mesh
-            .indices
-            .extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
     }
 }
 

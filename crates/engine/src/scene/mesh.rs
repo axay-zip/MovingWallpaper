@@ -4,6 +4,7 @@
 //! triangles here.
 
 use super::art::{Op, P, Paint};
+use crate::pause::Area;
 
 /// What the card draws between the corners of a triangle.
 pub mod shape {
@@ -17,6 +18,8 @@ pub mod shape {
     /// `local` is in pixels from the middle, `reach` half its size, `extra`
     /// the radius of its corners. Lines are of this kind too.
     pub const PANEL: f32 = 3.0;
+    /// The clock or calendar, from a texture; `local` is in its pixels.
+    pub const PICTURE: f32 = 4.0;
 }
 
 /// One corner. The layout is what the graphics card reads.
@@ -90,6 +93,25 @@ impl Mesh {
         let size = (size.0 as f32, size.1 as f32);
         for op in ops {
             self.add(size, op);
+        }
+    }
+
+    /// Shows a texture of the same size as `area` there, over everything so far.
+    pub fn add_picture(&mut self, area: Area) {
+        let half = (
+            (area.right - area.left) as f32 / 2.0,
+            (area.bottom - area.top) as f32 / 2.0,
+        );
+        let middle = (area.left as f32 + half.0, area.top as f32 + half.1);
+        let like = Vertex {
+            shape: shape::PICTURE,
+            ..Vertex::default()
+        };
+        let first = self.vertices.len();
+        self.quad(middle, (half.0, 0.0), (0.0, half.1), half, like);
+        for corner in &mut self.vertices[first..] {
+            corner.local[0] += half.0;
+            corner.local[1] += half.1;
         }
     }
 
@@ -631,6 +653,28 @@ mod tests {
         }]);
         assert_eq!(m.vertices[0].reach[1], 0.5);
         assert_eq!(m.vertices[0].colour[3], u16::MAX / 4 + 1);
+    }
+
+    #[test]
+    fn a_corner_is_what_the_shaders_read() {
+        // Four pairs of numbers and four halves; both shaders count on it.
+        assert_eq!(size_of::<Vertex>(), 40);
+        assert_eq!(std::mem::offset_of!(Vertex, extra), 24);
+        assert_eq!(std::mem::offset_of!(Vertex, colour), 32);
+    }
+
+    #[test]
+    fn a_picture_is_shown_pixel_for_pixel() {
+        let mut m = Mesh::default();
+        m.add_picture(Area {
+            left: 10,
+            top: 20,
+            right: 41,
+            bottom: 60,
+        });
+        let ends = [m.vertices[0], m.vertices[2]].map(|v| (v.at, v.local));
+        assert_eq!(ends[0], ([10.0, 20.0], [0.0, 0.0]));
+        assert_eq!(ends[1], ([41.0, 60.0], [31.0, 40.0]));
     }
 
     #[test]
