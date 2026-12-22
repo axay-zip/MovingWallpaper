@@ -3245,6 +3245,8 @@ name = "settings-window"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "glib",
+ "platform-linux",
  "platform-macos",
  "platform-windows",
  "protocol",

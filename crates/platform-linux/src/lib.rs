@@ -9,7 +9,7 @@ pub mod startup;
 pub mod windows;
 
 #[cfg(target_os = "linux")]
-mod bus;
+pub mod bus;
 #[cfg(target_os = "linux")]
 mod desktop;
 #[cfg(target_os = "linux")]

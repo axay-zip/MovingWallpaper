@@ -565,6 +565,10 @@ fn the_computer(a: &mut All) {
     a.until("dark mode", |a| a.watcher.seen().dark);
     assert!(a.news.contains(&Event::LookChanged));
     assert!(!a.watcher.seen().reduced_motion);
+    // As the settings window asks, once.
+    let once = std::thread::spawn(platform_linux::bus::is_dark);
+    a.until("an answer", |_| once.is_finished());
+    assert!(once.join().unwrap());
     assert_eq!(a.watcher.computer(), engine::pause::Computer::default());
     a.bus.set(|c| c.battery = true);
     a.bus.changed("org.freedesktop.UPower");

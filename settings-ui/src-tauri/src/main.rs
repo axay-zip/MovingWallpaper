@@ -222,6 +222,7 @@ async fn bridge(app: AppHandle, message: String) -> Result<String, String> {
 
 fn main() {
     let (name, identifier) = brand();
+    system::belongs_to(&identifier);
     let page = page_from(std::env::args().skip(1));
     let program_dir = std::env::current_exe()
         .ok()

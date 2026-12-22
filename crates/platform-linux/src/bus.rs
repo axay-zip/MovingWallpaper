@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::os::fd::BorrowedFd;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dbus::arg::{PropMap, prop_cast};
 use dbus::channel::{BusType, Channel};
@@ -184,6 +184,28 @@ impl Buses {
         }
         self.facts != before
     }
+}
+
+/// Whether the desktop's apps are dark, for a program that asks only once.
+pub fn is_dark() -> bool {
+    let mut buses = Buses {
+        system: None,
+        session: Bus::open(BusType::Session, &[]),
+        facts: Facts::default(),
+        ask_power_again: false,
+    };
+    if let Some(bus) = &mut buses.session {
+        bus.ask(Ask::Look);
+    }
+    // The desktop's service may first have to start.
+    let end = Instant::now() + Duration::from_millis(500);
+    while buses.waits() && Instant::now() < end {
+        let left = end.saturating_duration_since(Instant::now());
+        let fds: Vec<_> = buses.fds().collect();
+        crate::wait(&fds, Some(left));
+        buses.read();
+    }
+    buses.facts.dark
 }
 
 fn take(bus: &mut Bus, facts: &mut Facts, again: &mut bool, mut m: Message) {

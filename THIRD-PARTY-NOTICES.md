@@ -17,7 +17,16 @@ license-checker-rseidelsohn).
 | objc2 framework crates | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macOS APIs | https://github.com/madsmtm/objc2 |
 | block2 | 0.6.2 | MIT | macOS APIs | https://github.com/madsmtm/objc2 |
 | dispatch2 | 0.3.1 | Zlib OR Apache-2.0 OR MIT | macOS APIs | https://github.com/madsmtm/objc2 |
-| libc | 0.2.191 | MIT OR Apache-2.0 | macOS APIs | https://github.com/rust-lang/libc |
+| libc | 0.2.191 | MIT OR Apache-2.0 | macOS and Linux APIs | https://github.com/rust-lang/libc |
+| rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Linux APIs | https://github.com/bytecodealliance/rustix |
+| wayland-client, wayland-backend, wayland-egl | 0.31.15, 0.3.17, 0.32.11 | MIT | Linux desktops | https://github.com/smithay/wayland-rs |
+| wayland-protocols, wayland-protocols-wlr | 0.32.13, 0.3.12 | MIT | Linux desktops | https://github.com/smithay/wayland-rs |
+| gstreamer, gstreamer-app, gstreamer-pbutils, gstreamer-video | 0.25.4, 0.25.2, 0.25.4, 0.25.4 | MIT OR Apache-2.0 | Playing on Linux | https://gitlab.freedesktop.org/gstreamer/gstreamer-rs |
+| khronos-egl | 6.0.0 | MIT OR Apache-2.0 | Scenes on Linux | https://github.com/timothee-haudebourg/khronos-egl |
+| glow | 0.18.0 | MIT OR Apache-2.0 OR Zlib | Scenes on Linux | https://github.com/grovesNL/glow |
+| glib | 0.22.11 | MIT | Settings window on Linux | https://github.com/gtk-rs/gtk-rs-core |
+| pangocairo | 0.22.9 | MIT | Text in scenes on Linux | https://github.com/gtk-rs/gtk-rs-core |
+| dbus | 0.9.12 | Apache-2.0 OR MIT | Tray icon, lock and battery on Linux | https://github.com/diwic/dbus-rs |
 | gif | 0.14.2 | MIT OR Apache-2.0 | Reading GIFs | https://github.com/image-rs/image-gif |
 | serde | 1.0.230 | MIT OR Apache-2.0 | Settings and messages | https://github.com/serde-rs/serde |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | Messages | https://github.com/serde-rs/json |
@@ -50,6 +59,12 @@ The default wallpapers (drawn by `tools/make-defaults`) and the logo
 
 The settings window uses Microsoft Edge WebView2, which is part of Windows and is
 not open source. It is not included with this app.
+
+## Used by Linux
+
+On Linux the app uses these libraries of the system, which are not included with
+it: GStreamer, GTK 3, WebKitGTK and Pango (LGPL), cairo (LGPL or MPL), D-Bus
+(AFL or GPL), and Wayland and the OpenGL libraries (MIT and similar).
 
 ## Used to build it
 

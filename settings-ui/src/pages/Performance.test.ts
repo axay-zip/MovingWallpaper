@@ -53,6 +53,22 @@ describe('Performance', () => {
     ])
   })
 
+  it('a program on Linux is known by its plain name', async () => {
+    const core = { ...mockState(), system: 'linux' as const }
+    core.settings.always_pause_for = []
+    const bridge = mockBridge({ reachable: true, state: core })
+    show(Performance, { bridge, core, onstate: () => {} })
+    const name = control('Program name')
+    name.value = 'org.mozilla.Firefox'
+    name.dispatchEvent(new Event('input', { bubbles: true }))
+    button('Add')!.click()
+    await settle()
+    expect(bridge.requests).toEqual([
+      { type: 'set_settings', data: { always_pause_for: ['org.mozilla.firefox'] } },
+    ])
+    expect(text()).not.toMatch(/minimised|remotely|\.exe/)
+  })
+
   it('a listed program can be taken off', async () => {
     const { bridge } = page()
     button('Remove game.exe')!.click()

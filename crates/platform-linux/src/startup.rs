@@ -24,9 +24,11 @@ fn quoted(program: &str) -> String {
 
 fn entry(name: &str, program: &str) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName={name}\nExec={} --background\n\
+        "[Desktop Entry]\nType=Application\nName={name}\nExec={} --background\nTryExec={}\n\
          NoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
-        quoted(program)
+        quoted(program),
+        // Nothing is started, and nobody is told off, once the app is gone.
+        program.replace('\\', "\\\\")
     )
 }
 

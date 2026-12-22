@@ -172,6 +172,8 @@ impl Program {
             .env("MW_CONFIG_DIR", sway.path().join("own"))
             .env("DBUS_SESSION_BUS_ADDRESS", &bar.address)
             .env("DBUS_SYSTEM_BUS_ADDRESS", &bar.address)
+            // Desktops without X11 have none.
+            .env_remove("DISPLAY")
             .env_remove("SWAYSOCK")
             .env_remove("HYPRLAND_INSTANCE_SIGNATURE");
         c

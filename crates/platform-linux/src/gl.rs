@@ -34,15 +34,36 @@ pub(crate) struct Gl {
     _connection: Option<Connection>,
 }
 
+/// For pictures in memory. The usual display is only the second choice: which
+/// one that is depends on the desktop, and it can fail where X11 is missing.
+fn without_desktop(egl: &Egl) -> Option<egl::Display> {
+    const SURFACELESS: u32 = 0x31DD;
+    type Get = extern "system" fn(u32, *mut c_void, *const i32) -> *mut c_void;
+    let named = egl.get_proc_address("eglGetPlatformDisplayEXT").map(|f| {
+        // SAFETY: this is the function's type in EGL_EXT_platform_base.
+        let get = unsafe { std::mem::transmute::<extern "system" fn(), Get>(f) };
+        get(SURFACELESS, egl::DEFAULT_DISPLAY, std::ptr::null())
+    });
+    let named = named.filter(|d| !d.is_null());
+    // SAFETY: a display EGL has just given.
+    let named = named.map(|d| unsafe { egl::Display::from_ptr(d) });
+    // Asking twice does no harm; the other display must really work.
+    named
+        .filter(|d| egl.initialize(*d).is_ok())
+        // SAFETY: no connection is handed over.
+        .or_else(|| unsafe { egl.get_display(egl::DEFAULT_DISPLAY) })
+}
+
 impl Gl {
     /// For the windows of this connection, or for pictures in memory.
     pub fn new(connection: Option<&Connection>) -> Result<Gl, String> {
         let egl = Egl::new(egl::Static);
-        let native = connection.map_or(egl::DEFAULT_DISPLAY, |c| {
-            c.backend().display_ptr().cast::<c_void>()
-        });
-        // SAFETY: a live connection, or none.
-        let display = unsafe { egl.get_display(native) }.ok_or_else(|| missing("no display"))?;
+        let display = match connection {
+            None => without_desktop(&egl),
+            // SAFETY: a live connection.
+            Some(c) => unsafe { egl.get_display(c.backend().display_ptr().cast()) },
+        };
+        let display = display.ok_or_else(|| missing("no display"))?;
         egl.initialize(display).map_err(missing)?;
         let made = Gl::finish(egl, display, connection);
         if made.is_err() {

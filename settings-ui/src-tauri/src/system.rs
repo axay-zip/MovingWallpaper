@@ -14,7 +14,7 @@ pub struct Core {
     #[cfg(windows)]
     program: PathBuf,
     /// In a folder that only this person can reach.
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     socket: PathBuf,
 }
 
@@ -32,18 +32,29 @@ impl Core {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 impl Core {
     pub fn find(identifier: &str, _program_dir: &Path) -> Option<Core> {
         Some(Core {
-            socket: platform_macos::channel::channel_path(identifier).ok()?,
+            socket: protocol::socket::channel_path(identifier).ok()?,
         })
     }
 
     pub fn connect(&self, within: Duration) -> Option<(Client, PushReceiver)> {
-        platform_macos::channel::connect(&self.socket, within).ok()
+        protocol::socket::connect(&self.socket, within).ok()
     }
 }
+
+/// Says which app this window belongs to. Linux desktops find its icon by it,
+/// and window rules use it.
+#[cfg(target_os = "linux")]
+pub fn belongs_to(identifier: &str) {
+    glib::set_prgname(Some(identifier));
+}
+
+/// Windows and macOS know it from the program itself.
+#[cfg(not(target_os = "linux"))]
+pub fn belongs_to(_: &str) {}
 
 /// Whether the system's apps are dark.
 #[cfg(windows)]
@@ -54,6 +65,11 @@ pub fn is_dark() -> bool {
 #[cfg(target_os = "macos")]
 pub fn is_dark() -> bool {
     platform_macos::theme::dark()
+}
+
+#[cfg(target_os = "linux")]
+pub fn is_dark() -> bool {
+    platform_linux::bus::is_dark()
 }
 
 /// Windows' text size (Settings > Accessibility > Text size), 1 for 100%.
@@ -81,8 +97,8 @@ pub fn text_scale() -> f64 {
     }
 }
 
-/// macOS has no text size for all apps.
-#[cfg(target_os = "macos")]
+/// macOS has no text size for all apps; on Linux the web view applies it.
+#[cfg(unix)]
 pub fn text_scale() -> f64 {
     1.0
 }

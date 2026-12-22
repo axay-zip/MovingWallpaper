@@ -37,8 +37,8 @@
     ['taskbar', 'Taskbar'],
     ['settings', 'Settings'],
   ] as const
-  /** A Mac has no taskbar to change. */
-  const pages = $derived(allPages.filter(([id]) => id !== 'taskbar' || core?.system !== 'mac'))
+  /** Only Windows has a taskbar to change. */
+  const pages = $derived(allPages.filter(([id]) => id !== 'taskbar' || !core || core.system === 'windows'))
   type Page = (typeof allPages)[number][0] | 'welcome'
   const known = (p: string): p is Page => p === 'welcome' || allPages.some(([id]) => id === p)
   let page = $state<Page>(known(start.page) ? start.page : 'library')
@@ -49,6 +49,7 @@
 
   $effect(() => {
     if (core) applyLook(resolveTheme(core.settings.theme, systemDark))
+    if (core) document.documentElement.dataset.system = core.system
   })
 
   async function connect() {

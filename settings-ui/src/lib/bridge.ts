@@ -14,7 +14,7 @@ export interface Bridge {
 export interface Host {
   /** Turns a file the core named into a URL the page may load. */
   fileUrl(path: string): string
-  /** Asks Windows which videos or GIFs to add; `null` when cancelled. */
+  /** Asks the person which videos or GIFs to add; `null` when cancelled. */
   pickFiles(): Promise<string[] | null>
   /** Hears files dragged over (`over`) and dropped (`paths`). */
   onDrop(f: (e: { paths: string[] } | { over: boolean }) => void): () => void
@@ -71,7 +71,7 @@ export async function tauriBridge(): Promise<Bridge> {
 }
 
 /** The real window: files through Tauri's asset protocol, which allows only
- * those the core has named, and Windows' own file picker. */
+ * those the core has named, and the system's own file picker. */
 export async function tauriHost(): Promise<Host> {
   const { convertFileSrc } = await import('@tauri-apps/api/core')
   const { open } = await import('@tauri-apps/plugin-dialog')
