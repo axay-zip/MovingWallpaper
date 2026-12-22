@@ -128,14 +128,6 @@ export function mockBridge({
           }
           state.settings = { ...state.settings, ...r.data } as State['settings']
           return reply({ type: 'state', data: structuredClone(state) })
-        case 'add_scene': {
-          const id = Math.max(0, ...state.settings.library.map((w) => w.id)) + 1
-          state.settings.library = [
-            ...state.settings.library,
-            { id, kind: 'scene', path: `scene:${r.data.kind}-${id}`, fit: 'fill', speed: 1, volume: 0, scene: r.data },
-          ]
-          return reply({ type: 'state', data: structuredClone(state) })
-        }
         case 'set_wallpaper':
           state.settings.library = state.settings.library.map((w) => (w.id === r.data.id ? r.data : w))
           return reply({ type: 'state', data: state })

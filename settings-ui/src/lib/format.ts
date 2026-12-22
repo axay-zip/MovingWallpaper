@@ -24,9 +24,11 @@ export function freeOf(bytes: number | null): string {
 
 /** The name of a wallpaper: its file name without the folder or extension. */
 const SCENE_NAMES: Record<string, string> = {
-  clock: 'Clock',
-  calendar: 'Calendar',
-  hills: 'Moving hills',
+  clock: 'Lantern clock',
+  calendar: 'Sea calendar',
+  pond: 'Koi pond',
+  // Its name in an earlier version.
+  hills: 'Koi pond',
 }
 
 export function nameOf(path: string): string {

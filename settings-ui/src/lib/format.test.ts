@@ -19,9 +19,10 @@ describe('format', () => {
   })
 
   it('scenes have names of their own', () => {
-    expect(nameOf('scene:clock-3')).toBe('Clock')
-    expect(nameOf('scene:calendar-12')).toBe('Calendar')
-    expect(nameOf('scene:hills-1')).toBe('Moving hills')
+    expect(nameOf('scene:clock-3')).toBe('Lantern clock')
+    expect(nameOf('scene:calendar-12')).toBe('Sea calendar')
+    expect(nameOf('scene:pond-4')).toBe('Koi pond')
+    expect(nameOf('scene:hills-1')).toBe('Koi pond')
     expect(isSupported('scene')).toBe(true)
   })
 

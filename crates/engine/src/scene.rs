@@ -1,9 +1,18 @@
-//! Scenes: wallpapers the app draws itself (a clock, a calendar, hills that
-//! follow the mouse). What each shows and when it must be drawn again.
+//! Scenes: wallpapers the app draws itself. A clock among rising lanterns, a
+//! calendar by a moonlit sea, and a pond whose koi come to the mouse.
 
+pub mod art;
 pub mod calendar;
 pub mod clock;
+pub mod face;
+mod lanterns;
 pub mod layout;
+pub mod mesh;
+mod pond;
+mod sea;
+
+use art::{Op, P};
+use clock::LocalTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +25,9 @@ pub const SIZE_MAX: f32 = 0.6;
 pub enum Scene {
     Clock(ClockOptions),
     Calendar(CalendarOptions),
-    Hills(HillsOptions),
+    /// Took the place of moving hills, so entries of that name still load.
+    #[serde(alias = "hills")]
+    Pond(PondOptions),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -46,9 +57,10 @@ pub enum Place {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Backdrop {
-    /// The app's hills, dawn in light mode and dusk in dark mode.
+    /// The scene's own moving picture, brighter in light mode.
     #[default]
-    Hills,
+    #[serde(alias = "hills")]
+    Moving,
     /// A plain colour, 0xRRGGBB.
     Colour { color: u32 },
 }
@@ -75,7 +87,7 @@ impl Default for ClockOptions {
             date: true,
             place: Place::Centre,
             size: 0.25,
-            backdrop: Backdrop::Hills,
+            backdrop: Backdrop::Moving,
         }
     }
 }
@@ -93,27 +105,63 @@ impl Default for CalendarOptions {
     fn default() -> Self {
         CalendarOptions {
             week_numbers: false,
-            place: Place::Centre,
-            size: 0.35,
-            backdrop: Backdrop::Hills,
+            place: Place::Left,
+            size: 0.45,
+            backdrop: Backdrop::Moving,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct HillsOptions {
-    /// The hills shift a little with the mouse.
+pub struct PondOptions {
+    /// The koi come to the mouse.
     pub follow_mouse: bool,
-    /// A soft light follows the mouse.
-    pub light: bool,
 }
 
-impl Default for HillsOptions {
+impl Default for PondOptions {
     fn default() -> Self {
-        HillsOptions {
-            follow_mouse: true,
-            light: true,
+        PondOptions { follow_mouse: true }
+    }
+}
+
+/// What a scene is drawn from at one moment.
+#[derive(Debug, Clone, Copy)]
+pub struct Moment<'a> {
+    /// The picture's, in pixels.
+    pub size: (u32, u32),
+    pub dark: bool,
+    /// Seconds since the scene started.
+    pub t: f64,
+    pub now: &'a LocalTime,
+    /// The mouse, if it is over the picture.
+    pub mouse: Option<P>,
+}
+
+/// The moving picture of one scene, with what it remembers between moments.
+#[derive(Default)]
+pub struct Stage {
+    pond: Option<pond::Pond>,
+    last: f64,
+}
+
+impl Stage {
+    pub fn draw(&mut self, scene: &Scene, m: &Moment) -> Vec<Op> {
+        let backdrop = |b: Backdrop, moving: &dyn Fn() -> Vec<Op>| match b {
+            Backdrop::Moving => moving(),
+            Backdrop::Colour { color } => vec![Op::Sky(vec![(0.0, color), (1.0, color)])],
+        };
+        match scene {
+            Scene::Clock(c) => backdrop(c.backdrop, &|| lanterns::draw(m.size, m.t, m.dark)),
+            Scene::Calendar(c) => backdrop(c.backdrop, &|| {
+                sea::draw(m.size, m.t, m.dark, m.now, c.place)
+            }),
+            Scene::Pond(p) => {
+                let pond = self.pond.get_or_insert_with(|| pond::Pond::new(m.size));
+                pond.step((m.t - self.last) as f32, m.mouse.filter(|_| p.follow_mouse));
+                self.last = m.t;
+                pond.draw(m.dark)
+            }
         }
     }
 }
@@ -124,7 +172,40 @@ impl Scene {
         match self {
             Scene::Clock(_) => "clock",
             Scene::Calendar(_) => "calendar",
-            Scene::Hills(_) => "hills",
+            Scene::Pond(_) => "pond",
+        }
+    }
+
+    /// One of each, as they come with the app.
+    pub fn all() -> [Scene; 3] {
+        [
+            Scene::Clock(ClockOptions::default()),
+            Scene::Calendar(CalendarOptions::default()),
+            Scene::Pond(PondOptions::default()),
+        ]
+    }
+
+    /// Whether the picture itself moves, not only a clock on it.
+    pub fn moves(&self) -> bool {
+        match self {
+            Scene::Clock(c) => c.backdrop == Backdrop::Moving,
+            Scene::Calendar(c) => c.backdrop == Backdrop::Moving,
+            Scene::Pond(_) => true,
+        }
+    }
+
+    /// Whether text on it stands on something light.
+    pub fn light_behind(&self, dark: bool) -> bool {
+        match self {
+            Scene::Clock(ClockOptions {
+                backdrop: Backdrop::Colour { color },
+                ..
+            })
+            | Scene::Calendar(CalendarOptions {
+                backdrop: Backdrop::Colour { color },
+                ..
+            }) => face::is_light(*color),
+            _ => !dark,
         }
     }
 
@@ -141,7 +222,7 @@ impl Scene {
         match word {
             "clock" => Some(Scene::Clock(ClockOptions::default())),
             "calendar" => Some(Scene::Calendar(CalendarOptions::default())),
-            "hills" => Some(Scene::Hills(HillsOptions::default())),
+            "pond" | "hills" => Some(Scene::Pond(PondOptions::default())),
             _ => None,
         }
     }
@@ -151,7 +232,7 @@ impl Scene {
         let size = match self {
             Scene::Clock(c) => Some((&mut c.size, ClockOptions::default().size)),
             Scene::Calendar(c) => Some((&mut c.size, CalendarOptions::default().size)),
-            Scene::Hills(_) => None,
+            Scene::Pond(_) => None,
         };
         if let Some((size, fallback)) = size {
             *size = if size.is_nan() {
@@ -231,7 +312,7 @@ mod tests {
                 ..ClockOptions::default()
             }),
             Scene::Calendar(CalendarOptions::default()),
-            Scene::Hills(HillsOptions::default()),
+            Scene::Pond(PondOptions::default()),
         ] {
             let h = Holder { scene };
             let text = toml::to_string(&h).unwrap();
@@ -262,7 +343,11 @@ mod tests {
         );
         assert_eq!(
             Scene::from_path("scene:hills-1"),
-            Some(Scene::Hills(HillsOptions::default()))
+            Some(Scene::Pond(PondOptions::default()))
+        );
+        assert_eq!(
+            Scene::from_path("scene:pond-1"),
+            Some(Scene::Pond(PondOptions::default()))
         );
         assert_eq!(Scene::from_path("scene:weather-1"), None);
         assert_eq!(Scene::from_path("C:\\videos\\clock.mp4"), None);
@@ -292,7 +377,7 @@ mod tests {
     #[test]
     fn one_display_shows_at_its_size() {
         let a = display("A", 0, 2560, 1440, true);
-        let s = showing(Scene::Hills(HillsOptions::default()), &[&a], None).unwrap();
+        let s = showing(Scene::Pond(PondOptions::default()), &[&a], None).unwrap();
         assert_eq!(s.size, (2560, 1440));
         assert_eq!(s.area, a.area);
         assert_eq!(s.work, a.work_area);
@@ -332,7 +417,7 @@ mod tests {
     #[test]
     fn no_display_no_scene() {
         assert_eq!(
-            showing(Scene::Hills(HillsOptions::default()), &[], None),
+            showing(Scene::Pond(PondOptions::default()), &[], None),
             None
         );
     }
@@ -353,5 +438,81 @@ mod tests {
         s.clamp_values();
         let Scene::Calendar(c) = s else { panic!() };
         assert_eq!(c.size, CalendarOptions::default().size);
+    }
+
+    #[test]
+    fn entries_from_before_the_pond_still_load() {
+        let s: Scene =
+            toml::from_str("kind = \"hills\"\nfollow_mouse = false\nlight = true\n").unwrap();
+        assert_eq!(
+            s,
+            Scene::Pond(PondOptions {
+                follow_mouse: false
+            })
+        );
+        let s: Scene = toml::from_str("kind = \"clock\"\n[backdrop]\nkind = \"hills\"\n").unwrap();
+        assert_eq!(s, Scene::Clock(ClockOptions::default()));
+    }
+
+    fn moment(now: &LocalTime, t: f64, dark: bool) -> Moment<'_> {
+        Moment {
+            size: (1920, 1080),
+            dark,
+            t,
+            now,
+            mouse: None,
+        }
+    }
+
+    const NOW: LocalTime = LocalTime {
+        year: 2026,
+        month: 12,
+        day: 22,
+        weekday: 1,
+        hour: 21,
+        minute: 47,
+        second: 0,
+        millis: 0,
+    };
+
+    #[test]
+    fn every_scene_moves_and_covers_the_picture() {
+        for scene in Scene::all() {
+            for dark in [true, false] {
+                let mut stage = Stage::default();
+                let first = stage.draw(&scene, &moment(&NOW, 0.0, dark));
+                let later = stage.draw(&scene, &moment(&NOW, 0.05, dark));
+                assert!(matches!(first[0], Op::Sky(_)), "{scene:?}");
+                assert_ne!(first, later, "{scene:?} moves");
+            }
+        }
+    }
+
+    /// Everything a painter gets must be a number, also after a week.
+    #[test]
+    fn nothing_breaks_after_days_or_at_odd_sizes() {
+        for scene in Scene::all() {
+            for size in [(1, 1), (320, 180), (1080, 1920), (3840, 1080)] {
+                for t in [0.0, 0.1, 604_800.3, 1e9] {
+                    let mut m = moment(&NOW, t, true);
+                    m.size = size;
+                    let text = format!("{:?}", Stage::default().draw(&scene, &m));
+                    assert!(
+                        !text.contains("NaN") && !text.contains("inf"),
+                        "{scene:?} {size:?} {t}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_plain_colour_does_not_move() {
+        let plain = Scene::Clock(ClockOptions {
+            backdrop: Backdrop::Colour { color: 0x123456 },
+            ..ClockOptions::default()
+        });
+        assert!(!plain.moves());
+        assert!(!plain.light_behind(false));
     }
 }

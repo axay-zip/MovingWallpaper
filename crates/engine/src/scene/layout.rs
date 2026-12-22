@@ -1,4 +1,4 @@
-//! Where a clock or calendar sits, and how the hills follow the mouse.
+//! Where a clock or calendar sits.
 
 use super::Place;
 use crate::pause::Area;
@@ -49,49 +49,6 @@ pub fn place(work: Area, area: Area, place: Place, size: f32, aspect: f32) -> Ar
         top: y as i32,
         right: (x + w) as i32,
         bottom: (y + h) as i32,
-    }
-}
-
-/// Smoothed position of the mouse over a display, from -1 to 1 on each axis
-/// (0 in the middle). The hills move by a share of this.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct Follow {
-    now: (f32, f32),
-    target: (f32, f32),
-}
-
-/// Time for the movement to cover half the remaining way, in milliseconds.
-pub const HALF_LIFE_MS: f32 = 120.0;
-
-impl Follow {
-    /// `cursor` in screen pixels, `area` the display's. A cursor on another
-    /// display leaves the target where it was.
-    pub fn update(&mut self, cursor: (i32, i32), area: Area, dt_ms: u32) -> (f32, f32) {
-        let (x, y) = cursor;
-        if x >= area.left && x < area.right && y >= area.top && y < area.bottom {
-            let axis = |at: i32, low: i32, high: i32| {
-                let half = ((high - low) as f32 / 2.0).max(1.0);
-                ((at as f32 - (low + high) as f32 / 2.0) / half).clamp(-1.0, 1.0)
-            };
-            self.target = (
-                axis(x, area.left, area.right),
-                axis(y, area.top, area.bottom),
-            );
-        }
-        let keep = 0.5f32.powf(dt_ms as f32 / HALF_LIFE_MS);
-        self.now = (
-            self.target.0 + (self.now.0 - self.target.0) * keep,
-            self.target.1 + (self.now.1 - self.target.1) * keep,
-        );
-        if self.settled() {
-            self.now = self.target;
-        }
-        self.now
-    }
-
-    /// Close enough to where the mouse is that drawing again shows nothing new.
-    pub fn settled(&self) -> bool {
-        (self.now.0 - self.target.0).abs() < 0.002 && (self.now.1 - self.target.1).abs() < 0.002
     }
 }
 
@@ -194,48 +151,5 @@ mod tests {
         };
         let r = place(WORK, span, Place::Centre, 0.25, 2.0);
         assert_eq!((r.left + r.right) / 2, 1920 + 960);
-    }
-
-    #[test]
-    fn follow_moves_toward_cursor() {
-        let mut f = Follow::default();
-        let (x, y) = f.update((1919, 540), AREA, 120);
-        assert!((x - 0.5).abs() < 0.01, "half way after one half-life: {x}");
-        assert!(y.abs() < 0.001);
-        assert!(!f.settled());
-    }
-
-    #[test]
-    fn follow_clamps_far_cursor() {
-        let mut f = Follow::default();
-        for _ in 0..50 {
-            f.update((1919, 0), AREA, 100);
-        }
-        let (x, y) = f.update((1919, 0), AREA, 100);
-        assert!(x <= 1.0 && x > 0.99);
-        assert!((-1.0..-0.99).contains(&y));
-    }
-
-    #[test]
-    fn follow_settles_when_cursor_stops() {
-        let mut f = Follow::default();
-        for _ in 0..20 {
-            f.update((400, 300), AREA, 100);
-        }
-        assert!(f.settled());
-        f.update((1500, 900), AREA, 16);
-        assert!(!f.settled());
-    }
-
-    #[test]
-    fn follow_ignores_cursor_on_another_display() {
-        let mut f = Follow::default();
-        for _ in 0..20 {
-            f.update((1440, 540), AREA, 100);
-        }
-        let before = f.update((1440, 540), AREA, 100);
-        let after = f.update((3000, 540), AREA, 100);
-        assert_eq!(before, after);
-        assert!(f.settled());
     }
 }

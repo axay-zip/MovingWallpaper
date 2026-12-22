@@ -1,28 +1,30 @@
-import type { Scene } from './protocol'
+import type { Scene, Wallpaper } from './protocol'
 
-/** A new scene with the same defaults as the app's own. */
-export function defaultScene(kind: Scene['kind']): Scene {
-  switch (kind) {
-    case 'clock':
-      return {
-        kind,
-        face: 'digital',
-        hours24: null,
-        seconds: false,
-        date: true,
-        place: 'centre',
-        size: 0.25,
-        backdrop: { kind: 'hills' },
-      }
-    case 'calendar':
-      return { kind, week_numbers: false, place: 'centre', size: 0.35, backdrop: { kind: 'hills' } }
-    case 'hills':
-      return { kind, follow_mouse: true, light: true }
-  }
-}
-
-export const SCENE_CHOICES: [Scene['kind'], string, string][] = [
-  ['clock', 'Clock', 'Digital or with hands, in your own time format'],
-  ['calendar', 'Calendar', 'This month, with today marked'],
-  ['hills', 'Moving hills', 'The hills shift a little with the mouse'],
+/** The scenes that come with the app, with the same defaults as its core. */
+export const SCENES: Scene[] = [
+  {
+    kind: 'clock',
+    face: 'digital',
+    hours24: null,
+    seconds: false,
+    date: true,
+    place: 'centre',
+    size: 0.25,
+    backdrop: { kind: 'moving' },
+  },
+  { kind: 'calendar', week_numbers: false, place: 'left', size: 0.45, backdrop: { kind: 'moving' } },
+  { kind: 'pond', follow_mouse: true },
 ]
+
+/** The library entries of those scenes, for the mock and the tests. */
+export function sceneEntries(firstId: number): Wallpaper[] {
+  return SCENES.map((scene, i) => ({
+    id: firstId + i,
+    kind: 'scene',
+    path: `scene:${scene.kind}-${firstId + i}`,
+    fit: 'fill',
+    speed: 1,
+    volume: 0,
+    scene: { ...scene },
+  }))
+}

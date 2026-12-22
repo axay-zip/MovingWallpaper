@@ -90,18 +90,16 @@ fn screen_buffers(screens: &[Screen]) -> u64 {
 }
 
 /// What a scene the app draws itself needs: two pictures of the largest
-/// screen, the hills' layers (at most 1920 wide, six of them), and a little
-/// memory for drawing.
+/// screen, and a little memory for drawing.
 pub fn scene_estimate(screens: &[Screen]) -> Estimate {
     let largest = screens
         .iter()
         .max_by_key(|s| u64::from(s.width) * u64::from(s.height))
         .map_or((1920, 1080), |s| (s.width, s.height));
     let picture = u64::from(largest.0) * u64::from(largest.1) * 4;
-    let hills = 1920 * 1080 * 4 * 6;
     Estimate {
         ram: SCENE_RAM,
-        graphics: 2 * picture + hills + SCENE_SURFACE_ALLOWANCE,
+        graphics: 2 * picture + SCENE_SURFACE_ALLOWANCE,
         measured: false,
         size: largest,
         decoded_by_card: true,
@@ -237,14 +235,13 @@ mod scene_tests {
     use super::*;
 
     #[test]
-    fn scene_needs_two_pictures_and_the_hills() {
+    fn scene_needs_two_pictures() {
         let e = scene_estimate(&[Screen {
             width: 3840,
             height: 2160,
         }]);
         let picture = 3840 * 2160 * 4;
-        let hills = 1920 * 1080 * 4 * 6;
-        assert_eq!(e.graphics, 2 * picture + hills + SCENE_SURFACE_ALLOWANCE);
+        assert_eq!(e.graphics, 2 * picture + SCENE_SURFACE_ALLOWANCE);
         assert_eq!(e.ram, SCENE_RAM);
         assert_eq!(e.size, (3840, 2160));
         assert!(e.decoded_by_card);

@@ -404,6 +404,9 @@ impl<P: Platform> Controller<P> {
                 self.platform.open_window("welcome");
             }
         }
+        if self.place_scenes() {
+            self.platform.save(&self.settings);
+        }
         // Windows may have changed between light and dark while it was quit.
         self.follow_windows_mode();
         // Only those missing are made, so this is cheap on later starts.
@@ -498,21 +501,47 @@ impl<P: Platform> Controller<P> {
             + 1
     }
 
-    /// A scene joins the library; each is its own entry, so two clocks can
-    /// have different options.
-    fn add_scene(&mut self, mut scene: Scene) -> u64 {
-        scene.clamp_values();
-        let id = self.next_id();
-        self.settings.library.push(Wallpaper {
-            id,
-            kind: "scene".into(),
-            path: PathBuf::from(scene_path(&scene, id)),
-            fit: Fit::default(),
-            speed: 1.0,
-            volume: 0.0,
-            scene: Some(scene),
+    /// The only clock, calendar or pond: the next start would bring it back.
+    fn is_last_scene(&self, id: u64) -> bool {
+        let word = |w: &Wallpaper| w.scene().map(|s| s.word());
+        let library = &self.settings.library;
+        library.iter().find(|w| w.id == id).is_some_and(|own| {
+            own.is_scene()
+                && !library
+                    .iter()
+                    .any(|w| w.id != id && w.is_scene() && word(w) == word(own))
+        })
+    }
+
+    /// The app's own scenes are always in the library, right after the
+    /// default wallpaper. Says whether that changed anything.
+    fn place_scenes(&mut self) -> bool {
+        let before = self.settings.library.clone();
+        for scene in Scene::all() {
+            let there = |w: &Wallpaper| w.scene().is_some_and(|s| s.word() == scene.word());
+            if !self.settings.library.iter().any(there) {
+                let id = self.next_id();
+                self.settings.library.push(Wallpaper {
+                    id,
+                    kind: "scene".into(),
+                    path: PathBuf::from(scene_path(&scene, id)),
+                    fit: Fit::default(),
+                    speed: 1.0,
+                    volume: 0.0,
+                    scene: Some(scene),
+                });
+            }
+        }
+        let ours = |w: &Wallpaper| self.platform.default_twin(&w.path, false).is_some();
+        // A stable sort: everything else keeps its order.
+        let mut library = std::mem::take(&mut self.settings.library);
+        library.sort_by_key(|w| match w {
+            w if ours(w) => 0,
+            w if w.is_scene() => 1,
+            _ => 2,
         });
-        id
+        self.settings.library = library;
+        self.settings.library != before
     }
 
     fn add_wallpaper(&mut self, path: PathBuf) -> u64 {
@@ -1181,13 +1210,13 @@ impl<P: Platform> Controller<P> {
                 self.updated_from = None;
                 self.state_reply()
             }
-            Request::AddScene(scene) => {
-                self.add_scene(scene);
-                self.platform.save(&self.settings);
-                self.platform.make_thumbnails(&self.settings.library);
-                self.state_reply()
-            }
             Request::Remove(id) => {
+                if self.is_last_scene(id) {
+                    return Reply::error(
+                        ErrorCode::Failed,
+                        "This wallpaper comes with the app and stays in the library.",
+                    );
+                }
                 self.settings.library.retain(|w| w.id != id);
                 self.settings.assigned.retain(|_, w| *w != id);
                 self.forget(id);

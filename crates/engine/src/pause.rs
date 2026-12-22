@@ -5,7 +5,7 @@ use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
 
 /// A rectangle in screen pixels, `right` and `bottom` excluded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Area {
     pub left: i32,
     pub top: i32,

@@ -5,7 +5,6 @@
   import type { Bridge } from '../lib/bridge'
   import type { State } from '../lib/protocol'
   import { sendPatch } from '../lib/settings'
-  import { SCENE_CHOICES, defaultScene } from '../lib/scenes'
 
   let {
     bridge,
@@ -50,14 +49,6 @@
   const showing = (id: number) =>
     core.displays.filter((d) => core.settings.assigned[d.id] === id).map((d) => d.name)
 
-  let choosingScene = $state(false)
-
-  async function addScene(kind: (typeof SCENE_CHOICES)[number][0]) {
-    choosingScene = false
-    const reply = await bridge.request({ type: 'add_scene', data: defaultScene(kind) })
-    if (reply.type === 'state') onstate?.(reply.data)
-  }
-
   async function add() {
     const files = await pickFiles()
     if (files && files.length > 0) await bridge.request({ type: 'add_files', data: files })
@@ -75,20 +66,7 @@
       {#if library.length > 0}
         <button type="button" onclick={add}><Plus size={16} aria-hidden="true" />Add videos or GIFs</button>
       {/if}
-      <button type="button" aria-expanded={choosingScene} onclick={() => (choosingScene = !choosingScene)}>
-        <Plus size={16} aria-hidden="true" />Add a scene
-      </button>
     </div>
-    {#if choosingScene}
-      <ul class="scenes" aria-label="Scenes the app draws itself">
-        {#each SCENE_CHOICES as [kind, name, about] (kind)}
-          <li>
-            <button type="button" onclick={() => addScene(kind)}>{name}</button>
-            <span class="quiet">{about}</span>
-          </li>
-        {/each}
-      </ul>
-    {/if}
 
     {#if switchProblem}<p class="problem" role="alert">{switchProblem}</p>{/if}
     {#if !core.settings.wallpaper_on}
@@ -156,23 +134,6 @@
     justify-content: space-between;
     gap: 12px;
     margin-bottom: 16px;
-  }
-
-  .scenes {
-    list-style: none;
-    margin: 0 0 16px;
-    padding: 12px;
-    display: grid;
-    gap: 8px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--surface);
-  }
-
-  .scenes li {
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
   }
 
   .switch {

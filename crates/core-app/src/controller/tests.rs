@@ -907,7 +907,7 @@ fn the_only_surface_failing_ends_the_session() {
 fn a_changed_fit_restarts_the_session() {
     let mut c = controller(playing_settings(&two()), two());
     c.launch(Launch::Background, None);
-    let mut w = c.settings().library[0].clone();
+    let mut w = entry(&c, 1);
     w.fit = Fit::Contain;
     c.request(Request::SetWallpaper(w));
     assert!(c.platform.calls.contains(&Call::End(1)));
@@ -1006,7 +1006,7 @@ fn a_finished_copy_joins_the_library_without_being_applied() {
         .count();
     c.optimized(1, Ok(PathBuf::from("copies/a 1920x1080.mp4")));
     let copy = c.settings().library.last().unwrap().clone();
-    assert_eq!(copy.id, 3);
+    assert_eq!(copy.id, 6, "after two videos and three scenes");
     assert_eq!(copy.path, PathBuf::from("copies/a 1920x1080.mp4"));
     assert_eq!(
         (copy.kind.as_str(), copy.fit, copy.speed),
@@ -1040,7 +1040,7 @@ fn a_failed_copy_is_told_and_a_stopped_one_is_not() {
         c.state().problems.get(&1).map(String::as_str),
         Some("There is not enough free disk space for the smaller copy")
     );
-    assert_eq!(c.settings().library.len(), 2);
+    assert_eq!(c.settings().library.len(), 5, "no copy joined");
 }
 
 #[test]
@@ -1129,7 +1129,7 @@ fn only_the_sound_display_is_heard() {
 fn a_new_volume_does_not_restart_the_picture() {
     let mut c = with_sound();
     let starts = c.platform.starts().len();
-    let mut w = c.settings().library[0].clone();
+    let mut w = entry(&c, 1);
     w.volume = 0.3;
     c.request(Request::SetWallpaper(w));
     assert_eq!(c.platform.starts().len(), starts);
@@ -1184,13 +1184,13 @@ fn thumbnail_calls(c: &Controller<Fake>) -> Vec<Vec<u64>> {
 fn thumbnails_follow_the_library() {
     let mut c = controller(playing_settings(&two()), two());
     c.launch(Launch::Background, None);
-    assert_eq!(thumbnail_calls(&c).last(), Some(&vec![1, 2]));
+    assert_eq!(thumbnail_calls(&c).last(), Some(&vec![3, 4, 5, 1, 2]));
     c.request(Request::AddFiles(vec!["c.mp4".into()]));
-    assert_eq!(thumbnail_calls(&c).last(), Some(&vec![1, 2, 3]));
+    assert_eq!(thumbnail_calls(&c).last(), Some(&vec![3, 4, 5, 1, 2, 6]));
     c.request(Request::Remove(2));
-    assert_eq!(thumbnail_calls(&c).last(), Some(&vec![1, 3]));
+    assert_eq!(thumbnail_calls(&c).last(), Some(&vec![3, 4, 5, 1, 6]));
     c.optimized(1, Ok(PathBuf::from("copies/a 1920x1080.mp4")));
-    assert_eq!(thumbnail_calls(&c).last(), Some(&vec![1, 3, 4]));
+    assert_eq!(thumbnail_calls(&c).last(), Some(&vec![3, 4, 5, 1, 6, 7]));
 }
 
 #[test]
@@ -1253,7 +1253,7 @@ fn a_wallpaper_the_person_chose_is_not_swapped() {
     c.launch(Launch::Background, None);
     c.platform.dark.set(true);
     c.windows_theme_changed();
-    assert_eq!(c.settings().library[0].path, PathBuf::from("a.mp4"));
+    assert_eq!(entry(&c, 1).path, PathBuf::from("a.mp4"));
 }
 
 #[test]
@@ -1690,25 +1690,81 @@ fn turning_same_background_on_asks_for_a_refused_still_at_once() {
 
 // --- Scenes ----------------------------------------------------------------
 
-#[test]
-fn add_scene_adds_an_entry() {
-    use engine::scene::{ClockOptions, Scene};
-    let mut c = controller(playing_settings(&two()), two());
-    let clock = Scene::Clock(ClockOptions::default());
-    c.request(Request::AddScene(clock));
-    c.request(Request::AddScene(clock));
-    let scenes: Vec<_> = c
-        .settings()
+/// The scene joins the library with the next id, as one from an earlier run.
+fn add_scene(c: &mut Controller<Fake>, scene: engine::scene::Scene) -> u64 {
+    let id = c.next_id();
+    c.settings.library.push(Wallpaper {
+        id,
+        kind: "scene".into(),
+        path: engine::scene::scene_path(&scene, id).into(),
+        fit: Fit::default(),
+        speed: 1.0,
+        volume: 0.0,
+        scene: Some(scene),
+    });
+    id
+}
+
+fn entry(c: &Controller<Fake>, id: u64) -> Wallpaper {
+    let library = &c.settings().library;
+    library.iter().find(|w| w.id == id).unwrap().clone()
+}
+
+fn words(c: &Controller<Fake>) -> Vec<String> {
+    c.settings()
         .library
         .iter()
-        .filter(|w| w.is_scene())
-        .collect();
-    assert_eq!(scenes.len(), 2, "two clocks can have different options");
-    assert_eq!(scenes[0].id, 3);
-    assert_eq!(scenes[0].path, PathBuf::from("scene:clock-3"));
-    assert_eq!(scenes[0].scene, Some(clock));
-    assert_eq!(scenes[1].path, PathBuf::from("scene:clock-4"));
-    assert!(c.platform.calls.contains(&Call::Save));
+        .map(|w| match w.scene() {
+            Some(s) => s.word().into(),
+            None => w.path.display().to_string(),
+        })
+        .collect()
+}
+
+#[test]
+fn the_apps_scenes_stand_after_the_default() {
+    use engine::scene::{ClockOptions, Scene};
+    let mut c = controller(playing_settings(&two()), two());
+    c.settings.library[1].path = "d-dawn.mp4".into();
+    let video = c.settings.library[0].path.display().to_string();
+    // A clock of the person's own keeps its options and gets no second one.
+    let mine = Scene::Clock(ClockOptions {
+        seconds: true,
+        ..ClockOptions::default()
+    });
+    add_scene(&mut c, mine);
+    c.launch(Launch::Background, None);
+    let order = ["d-dawn.mp4", "clock", "calendar", "pond", &video];
+    assert_eq!(words(&c), order);
+    assert_eq!(c.settings().library[1].scene, Some(mine));
+    assert_eq!(c.settings().assigned["A"], 1, "what plays stays the same");
+    let mut ids: Vec<u64> = c.settings().library.iter().map(|w| w.id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 5);
+    // The next start finds everything in place.
+    assert!(!c.place_scenes());
+}
+
+#[test]
+fn the_last_scene_of_a_kind_cannot_be_removed() {
+    use engine::scene::{ClockOptions, Scene};
+    let mut c = controller(playing_settings(&two()), two());
+    c.launch(Launch::Background, None);
+    let first = c.settings().library[0].id;
+    assert_eq!(words(&c)[0], "clock");
+    assert!(matches!(
+        c.request(Request::Remove(first)),
+        Reply::Error { .. }
+    ));
+    assert_eq!(words(&c)[0], "clock");
+    // A second one of the same kind can go.
+    let second = add_scene(&mut c, Scene::Clock(ClockOptions::default()));
+    assert!(matches!(
+        c.request(Request::Remove(second)),
+        Reply::State(_)
+    ));
+    assert!(c.settings().library.iter().all(|w| w.id != second));
 }
 
 #[test]
@@ -1716,10 +1772,8 @@ fn scene_never_missing() {
     use engine::scene::{CalendarOptions, Scene};
     let d = display("A", 0, true);
     let mut c = controller(playing_settings(std::slice::from_ref(&d)), vec![d]);
+    add_scene(&mut c, Scene::Calendar(CalendarOptions::default()));
     c.launch(Launch::Background, None);
-    c.request(Request::AddScene(Scene::Calendar(
-        CalendarOptions::default(),
-    )));
     c.request(Request::Apply {
         id: 3,
         displays: vec![],
@@ -1746,9 +1800,9 @@ fn a_scene_session_knows_where_it_shows() {
     use engine::scene::{ClockOptions, Scene};
     let d = display_with_taskbar();
     let mut c = controller(playing_settings(std::slice::from_ref(&d)), vec![d.clone()]);
-    c.launch(Launch::Background, None);
     let clock = Scene::Clock(ClockOptions::default());
-    c.request(Request::AddScene(clock));
+    add_scene(&mut c, clock);
+    c.launch(Launch::Background, None);
     c.request(Request::Apply {
         id: 3,
         displays: vec![],
@@ -1770,11 +1824,11 @@ fn a_video_session_has_no_scene() {
 
 #[test]
 fn theme_change_restarts_scene_sessions() {
-    use engine::scene::{HillsOptions, Scene};
+    use engine::scene::{PondOptions, Scene};
     let d = display("A", 0, true);
     let mut c = controller(playing_settings(std::slice::from_ref(&d)), vec![d]);
+    add_scene(&mut c, Scene::Pond(PondOptions::default()));
     c.launch(Launch::Background, None);
-    c.request(Request::AddScene(Scene::Hills(HillsOptions::default())));
     c.request(Request::Apply {
         id: 3,
         displays: vec![],
@@ -1836,8 +1890,8 @@ fn the_same_version_has_no_update_note() {
 fn showing_scene(scene: engine::scene::Scene) -> Controller<Fake> {
     let d = display("A", 0, true);
     let mut c = controller(playing_settings(std::slice::from_ref(&d)), vec![d]);
+    add_scene(&mut c, scene);
     c.launch(Launch::Background, None);
-    c.request(Request::AddScene(scene));
     c.request(Request::Apply {
         id: 3,
         displays: vec![],
@@ -1848,17 +1902,17 @@ fn showing_scene(scene: engine::scene::Scene) -> Controller<Fake> {
 
 #[test]
 fn changing_scene_options_takes_effect() {
-    use engine::scene::{ClockOptions, HillsOptions, Scene};
+    use engine::scene::{ClockOptions, PondOptions, Scene};
     let mut c = showing_scene(Scene::Clock(ClockOptions::default()));
     let (starts, asks) = (c.platform.starts().len(), still_asks(&c, "A"));
     let wanted = Scene::Clock(ClockOptions {
         seconds: true,
         ..ClockOptions::default()
     });
-    let mut entry = c.settings().library[2].clone();
-    entry.scene = Some(wanted);
-    c.request(Request::SetWallpaper(entry.clone()));
-    assert_eq!(c.settings().library[2].scene, Some(wanted));
+    let mut changed = entry(&c, 3);
+    changed.scene = Some(wanted);
+    c.request(Request::SetWallpaper(changed.clone()));
+    assert_eq!(entry(&c, 3).scene, Some(wanted));
     assert_eq!(
         c.platform.starts().len(),
         starts + 1,
@@ -1871,14 +1925,14 @@ fn changing_scene_options_takes_effect() {
         matches!(c.platform.calls.iter().rev().find(|x| matches!(x, Call::Thumbnails(_))), Some(Call::Thumbnails(ids)) if ids.contains(&3))
     );
     // Its path names a clock, so it cannot become something else.
-    entry.scene = Some(Scene::Hills(HillsOptions::default()));
-    c.request(Request::SetWallpaper(entry));
-    assert_eq!(c.settings().library[2].scene, Some(wanted));
+    changed.scene = Some(Scene::Pond(PondOptions::default()));
+    c.request(Request::SetWallpaper(changed));
+    assert_eq!(entry(&c, 3).scene, Some(wanted));
 }
 
 #[test]
 fn a_paused_clock_does_not_rest_on_a_still() {
-    use engine::scene::{ClockOptions, HillsOptions, Scene};
+    use engine::scene::{ClockOptions, PondOptions, Scene};
     let ended = |scene| {
         let mut c = showing_scene(scene);
         c.still_done("A", 3, Ok(()));
@@ -1899,15 +1953,15 @@ fn a_paused_clock_does_not_rest_on_a_still() {
         "it keeps the time it stopped at"
     );
     assert!(
-        ended(Scene::Hills(HillsOptions::default())),
-        "hills look the same on a still"
+        ended(Scene::Pond(PondOptions::default())),
+        "a pond looks the same on a still"
     );
 }
 
 #[test]
 fn theme_change_asks_for_a_new_scene_still() {
-    use engine::scene::{HillsOptions, Scene};
-    let mut c = showing_scene(Scene::Hills(HillsOptions::default()));
+    use engine::scene::{PondOptions, Scene};
+    let mut c = showing_scene(Scene::Pond(PondOptions::default()));
     let asks = still_asks(&c, "A");
     c.windows_theme_changed();
     assert_eq!(still_asks(&c, "A"), asks + 1);

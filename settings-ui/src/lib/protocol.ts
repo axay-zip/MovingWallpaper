@@ -45,7 +45,7 @@ export type Place =
   | 'bottom'
   | 'bottom_right'
 
-export type Backdrop = { kind: 'hills' } | { kind: 'colour'; color: number }
+export type Backdrop = { kind: 'moving' } | { kind: 'colour'; color: number }
 
 export interface ClockOptions {
   face: 'digital' | 'analogue'
@@ -65,15 +65,14 @@ export interface CalendarOptions {
   backdrop: Backdrop
 }
 
-export interface HillsOptions {
+export interface PondOptions {
   follow_mouse: boolean
-  light: boolean
 }
 
 export type Scene =
   | ({ kind: 'clock' } & ClockOptions)
   | ({ kind: 'calendar' } & CalendarOptions)
-  | ({ kind: 'hills' } & HillsOptions)
+  | ({ kind: 'pond' } & PondOptions)
 
 export interface Settings {
   version: number
@@ -235,7 +234,6 @@ export type Request =
   | { type: 'apply'; data: { id: number; displays: string[]; confirmed: boolean } }
   | { type: 'clear'; data: string[] }
   | { type: 'set_wallpaper'; data: Wallpaper }
-  | { type: 'add_scene'; data: Scene }
   | { type: 'seen_update' }
   | { type: 'set_settings'; data: SettingsPatch }
   | { type: 'pause'; data: boolean }

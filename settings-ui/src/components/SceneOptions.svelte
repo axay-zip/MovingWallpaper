@@ -54,13 +54,11 @@
     </label>
   {:else}
     <label class="check">
-      <input type="checkbox" checked={scene.follow_mouse} onchange={(e) => set({ follow_mouse: e.currentTarget.checked })} /> Follow the mouse
+      <input type="checkbox" checked={scene.follow_mouse} onchange={(e) => set({ follow_mouse: e.currentTarget.checked })} /> The koi come to the mouse
     </label>
-    <label class="check"><input type="checkbox" checked={scene.light} onchange={(e) => set({ light: e.currentTarget.checked })} /> A soft light under the mouse</label>
-    <p class="aside">Nothing moves while Windows' animation effects are turned off.</p>
   {/if}
 
-  {#if scene.kind !== 'hills'}
+  {#if scene.kind !== 'pond'}
     <div class="place" role="radiogroup" aria-label="Place on the screen">
       <span>Place</span>
       <div class="grid">
@@ -93,7 +91,7 @@
     {@const backdrop = backdropOf(scene)}
     <div class="row" role="radiogroup" aria-label="Behind it">
       <span>Behind it</span>
-      <label class="check"><input type="radio" name="backdrop-{id}" checked={backdrop?.kind === 'hills'} onchange={() => set({ backdrop: { kind: 'hills' } })} /> The hills</label>
+      <label class="check"><input type="radio" name="backdrop-{id}" checked={backdrop?.kind === 'moving'} onchange={() => set({ backdrop: { kind: 'moving' } })} /> {scene.kind === 'clock' ? 'Lanterns' : 'The sea'}</label>
       <label class="check">
         <input
           type="radio"
@@ -111,6 +109,9 @@
         />
       {/if}
     </div>
+  {/if}
+  {#if scene.kind === 'pond' || backdropOf(scene)?.kind === 'moving'}
+    <p class="aside">The picture stands still while Windows' animation effects are turned off.</p>
   {/if}
 </fieldset>
 

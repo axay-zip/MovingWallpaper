@@ -1,33 +1,35 @@
 //! Scenes the app draws itself, handed to a session as frames.
 //!
-//! A scene draws only when something changed: the clock's second or minute,
-//! the day, or the mouse. Each frame carries the time it is due, so the
-//! session waits as for a video and stays free to pause or end meanwhile.
+//! A moving scene gives a frame about 30 times a second. One on a plain colour
+//! draws only when its clock or day changes. Each frame carries the time it is
+//! due, so the session waits as for a video and stays free to pause or end.
 
 pub mod draw;
 pub mod world;
 
 use engine::pause::Area;
-use engine::scene::calendar::{self, Month};
+use engine::scene::calendar;
 use engine::scene::clock::{LocalTime, hands, next_redraw_ms, unit_for};
-use engine::scene::layout::{Follow, place};
-use engine::scene::{Backdrop as SceneBackdrop, Face, Scene};
+use engine::scene::face::{self, ink};
+use engine::scene::layout::place;
+use engine::scene::{Face, Moment, Scene, Stage};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 
 use crate::source::{Colours, Frame, FrameSource, Look, Result, Turn};
-use draw::{Backdrop, Content, Painter, Picture};
+use draw::{Front, Painter};
 pub use world::{RealWorld, World};
 
 /// 100-nanosecond ticks per millisecond.
 const MS: i64 = 10_000;
-/// Frames while the mouse moves the hills.
+/// From one frame of a moving scene to the next.
 const MOVING_MS: i64 = 33;
-/// How often a settled mouse scene looks whether the mouse moved.
-const LOOK_MS: i64 = 250;
-/// How often any other scene looks at the clock, though it may change only
+/// How often a scene that stands still looks at the clock, though it may change only
 /// once a day: the computer can sleep, or its time can be set.
 const CHECK_MS: i64 = 1000;
+/// The moment, in seconds, a scene shows that stands still. At its very start
+/// the lanterns are not lit yet.
+const STILL_S: f64 = 20.0;
 /// Largest side a scene is drawn at.
 const MAX_SIDE: u32 = 3840;
 
@@ -43,19 +45,10 @@ pub struct SceneSetup {
     pub work: Area,
     /// Windows is in dark mode.
     pub dark: bool,
-    /// Windows' animation effects are off: nothing follows the mouse.
+    /// Windows' animation effects are off: the picture stands still.
     pub reduced_motion: bool,
     /// Without the clock or calendar: a still would soon show a wrong time.
     pub bare: bool,
-}
-
-/// What was last drawn, to tell whether a new frame would look the same.
-#[derive(Debug, Clone, PartialEq)]
-struct Drawn {
-    texts: Vec<String>,
-    hands: Option<(i32, i32, Option<i32>)>,
-    offset: (i32, i32),
-    light: Option<(i32, i32)>,
 }
 
 pub struct SceneSource<W: World> {
@@ -65,12 +58,14 @@ pub struct SceneSource<W: World> {
     which: usize,
     setup: SceneSetup,
     world: W,
-    follow: Follow,
+    stage: Stage,
     /// When the last frame was due, in ticks from the start.
     last_due: Option<i64>,
     /// Added to the world's time to give the frames' time, see `seek`.
     offset: i64,
-    drawn: Option<Drawn>,
+    /// The clock or calendar last drawn, to tell whether a scene that stands
+    /// still would look the same.
+    drawn: Option<Front>,
 }
 
 fn target(device: &ID3D11Device, size: (u32, u32)) -> Result<ID3D11Texture2D> {
@@ -115,19 +110,71 @@ impl<W: World> SceneSource<W> {
             which: 0,
             setup,
             world,
-            follow: Follow::default(),
+            stage: Stage::default(),
             last_due: None,
             offset: 0,
             drawn: None,
         })
     }
 
-    /// Whether this scene follows the mouse at all.
-    fn uses_mouse(&self) -> bool {
-        match self.setup.scene {
-            Scene::Hills(h) => !self.setup.reduced_motion && (h.follow_mouse || h.light),
-            _ => false,
-        }
+    fn moves(&self) -> bool {
+        self.setup.scene.moves() && !self.setup.reduced_motion
+    }
+
+    /// The clock or calendar at a time.
+    fn front(&self, at: &LocalTime) -> Front {
+        let (w, h) = self.setup.size;
+        let whole = Area {
+            left: 0,
+            top: 0,
+            right: w as i32,
+            bottom: h as i32,
+        };
+        let work = self.to_picture(self.setup.work);
+        let ink = ink(self.setup.scene.light_behind(self.setup.dark));
+        let (area, ops) = match self.setup.scene {
+            _ if self.setup.bare => return Front::default(),
+            Scene::Pond(_) => return Front::default(),
+            Scene::Clock(c) => {
+                let date = c.date.then(|| self.world.date_text(at));
+                let date = date.as_deref();
+                match c.face {
+                    Face::Digital => {
+                        let area = place(work, whole, c.place, c.size, 2.4);
+                        let time = self.world.time_text(at, c.hours24, c.seconds);
+                        (area, face::digital(area, &time, date, ink))
+                    }
+                    Face::Analogue => {
+                        let area = place(work, whole, c.place, c.size, 1.0);
+                        (area, face::analogue(area, hands(at, c.seconds), date, ink))
+                    }
+                }
+            }
+            Scene::Calendar(c) => {
+                let columns = if c.week_numbers { 8.0 } else { 7.0 };
+                let area = place(work, whole, c.place, c.size, columns * 1.35 / 8.4);
+                let month = calendar::month(at, self.world.first_day_of_week());
+                let ops = face::calendar(
+                    area,
+                    &self.world.month_title(at),
+                    &self.world.weekday_labels(),
+                    &month,
+                    c.week_numbers,
+                    ink,
+                );
+                (area, ops)
+            }
+        };
+        Front::new(area, whole, ops)
+    }
+
+    /// The mouse in the picture, if it is over it.
+    fn mouse(&self) -> Option<(f32, f32)> {
+        let (x, y) = self.world.cursor();
+        let a = self.setup.area;
+        let (sx, sy) = self.scale();
+        (x >= a.left && x < a.right && y >= a.top && y < a.bottom)
+            .then(|| ((x - a.left) as f32 * sx, (y - a.top) as f32 * sy))
     }
 
     /// The area in the picture's pixels, scaled from the screen's.
@@ -154,12 +201,8 @@ impl<W: World> SceneSource<W> {
         let Some(last) = self.last_due else {
             return now;
         };
-        if self.uses_mouse() {
-            return if self.follow.settled() {
-                now + LOOK_MS * MS
-            } else {
-                (last + MOVING_MS * MS).max(now)
-            };
+        if self.moves() {
+            return (last + MOVING_MS * MS).max(now);
         }
         let unit = unit_for(&self.setup.scene);
         now + (next_redraw_ms(local, unit) as i64).min(CHECK_MS) * MS
@@ -167,13 +210,6 @@ impl<W: World> SceneSource<W> {
 
     fn time_now(&self) -> i64 {
         self.world.elapsed() + self.offset
-    }
-
-    fn backdrop(&self, b: SceneBackdrop) -> Backdrop {
-        match b {
-            SceneBackdrop::Hills => Backdrop::Hills { offset: (0.0, 0.0) },
-            SceneBackdrop::Colour { color } => Backdrop::Colour(color),
-        }
     }
 }
 
@@ -189,136 +225,42 @@ impl<W: World> FrameSource for SceneSource<W> {
         let ahead_ms = ((due - now) / MS).max(0) as u64;
         // What the picture shows when it is due.
         let at = self.world.local(ahead_ms);
-        let step_ms = self
-            .last_due
-            .map_or(0, |last| ((due - last) / MS).clamp(0, 1000) as u32);
         self.last_due = Some(due);
 
-        let size = self.setup.size;
-        let main = self.to_picture(self.setup.work);
-        let work = Area {
-            left: main.left,
-            top: main.top,
-            right: main.right,
-            bottom: main.bottom,
-        };
-        let whole = Area {
-            left: 0,
-            top: 0,
-            right: size.0 as i32,
-            bottom: size.1 as i32,
-        };
-        let mut texts: Vec<String> = Vec::new();
-        let mut hand_key = None;
-        let month: Month;
-        let labels: [String; 7];
-        let (backdrop, content, light) = match self.setup.scene {
-            Scene::Clock(c) => {
-                texts.push(self.world.time_text(&at, c.hours24, c.seconds));
-                if c.date {
-                    texts.push(self.world.date_text(&at));
-                }
-                let date = texts.get(1).map(String::as_str);
-                let content = match c.face {
-                    Face::Digital => Content::Digital {
-                        place: place(work, whole, c.place, c.size, 2.4),
-                        time: &texts[0],
-                        date,
-                    },
-                    Face::Analogue => {
-                        let h = hands(&at, c.seconds);
-                        hand_key = Some((
-                            (h.hour * 10.0) as i32,
-                            (h.minute * 10.0) as i32,
-                            h.second.map(|s| s as i32),
-                        ));
-                        Content::Analogue {
-                            place: place(work, whole, c.place, c.size, 1.0),
-                            hands: h,
-                            date,
-                        }
-                    }
-                };
-                (self.backdrop(c.backdrop), content, None)
-            }
-            Scene::Calendar(c) => {
-                month = calendar::month(&at, self.world.first_day_of_week());
-                labels = self.world.weekday_labels();
-                texts.push(self.world.month_title(&at));
-                texts.push(format!("{}-{}-{}", at.year, at.month, at.day));
-                let columns = if c.week_numbers { 8.0 } else { 7.0 };
-                let aspect = columns * 1.35 / 8.4;
-                let content = Content::Calendar {
-                    place: place(work, whole, c.place, c.size, aspect),
-                    title: &texts[0],
-                    labels: &labels,
-                    month: &month,
-                    week_numbers: c.week_numbers,
-                };
-                (self.backdrop(c.backdrop), content, None)
-            }
-            Scene::Hills(h) => {
-                let mouse = !self.setup.reduced_motion;
-                let cursor = self.world.cursor();
-                let offset = if mouse && h.follow_mouse {
-                    self.follow.update(cursor, self.setup.area, step_ms)
-                } else {
-                    (0.0, 0.0)
-                };
-                let a = self.setup.area;
-                let inside = cursor.0 >= a.left
-                    && cursor.0 < a.right
-                    && cursor.1 >= a.top
-                    && cursor.1 < a.bottom;
-                let (sx, sy) = self.scale();
-                let light = (mouse && h.light && inside).then(|| {
-                    (
-                        (cursor.0 - a.left) as f32 * sx,
-                        (cursor.1 - a.top) as f32 * sy,
-                    )
-                });
-                (Backdrop::Hills { offset }, Content::Nothing, light)
-            }
-        };
-        let (content, light) = if self.setup.bare {
-            texts.clear();
-            hand_key = None;
-            (Content::Nothing, None)
-        } else {
-            (content, light)
-        };
-        let (offset, dark) = match backdrop {
-            Backdrop::Hills { offset } => (offset, self.setup.dark),
-            Backdrop::Colour(_) => ((0.0, 0.0), self.setup.dark),
-        };
-        let key = Drawn {
-            texts: texts.clone(),
-            hands: hand_key,
-            offset: ((offset.0 * 1000.0) as i32, (offset.1 * 1000.0) as i32),
-            light: light.map(|(x, y)| (x as i32, y as i32)),
-        };
+        let front = self.front(&at);
         let look = Look {
-            visible: whole,
+            visible: Area {
+                left: 0,
+                top: 0,
+                right: self.setup.size.0 as i32,
+                bottom: self.setup.size.1 as i32,
+            },
             turn: Turn::None,
             colours: Colours::Rgb,
         };
-        if self.drawn.as_ref() == Some(&key) {
+        if !self.moves() && self.drawn.as_ref() == Some(&front) {
             let mut frame = Frame::new(self.targets[self.which].clone(), due, None, look);
             frame.repeat = true;
             return Ok(Some(frame));
         }
+        let back = self.stage.draw(
+            &self.setup.scene,
+            &Moment {
+                size: self.setup.size,
+                dark: self.setup.dark,
+                t: if self.moves() {
+                    due as f64 / (1000 * MS) as f64
+                } else {
+                    STILL_S
+                },
+                now: &at,
+                mouse: self.mouse(),
+            },
+        );
         self.which = 1 - self.which;
         let texture = self.targets[self.which].clone();
-        self.painter.draw(
-            &texture,
-            &Picture {
-                dark,
-                backdrop,
-                content,
-                light,
-            },
-        )?;
-        self.drawn = Some(key);
+        self.painter.draw(&texture, &back, &front)?;
+        self.drawn = Some(front);
         Ok(Some(Frame::new(texture, due, None, look)))
     }
 

@@ -1,13 +1,16 @@
 use super::*;
 use crate::render::new_device;
 use crate::test_support::{bgra_texture, read_pixels};
-use engine::scene::calendar;
+use engine::scene::art::Paint;
 use engine::scene::clock::{LocalTime, hands};
+use engine::scene::{Moment, Scene, Stage, calendar, face};
 use windows::Win32::Graphics::Direct3D11::D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 
 const SIZE: (u32, u32) = (320, 180);
+const PLAIN: u32 = 0x204060;
+const PLAIN_PIXEL: [u8; 4] = [0x60, 0x40, 0x20, 255];
 
-fn draw(picture: &Picture) -> Vec<[u8; 4]> {
+fn draw(back: &[Op], front: &Front) -> Vec<[u8; 4]> {
     let device = new_device(D3D11_CREATE_DEVICE_BGRA_SUPPORT).unwrap();
     let target = bgra_texture(
         &device,
@@ -15,24 +18,17 @@ fn draw(picture: &Picture) -> Vec<[u8; 4]> {
         &vec![[200, 0, 200, 255]; (SIZE.0 * SIZE.1) as usize],
     );
     let mut painter = Painter::new(&device).unwrap();
-    painter.draw(&target, picture).unwrap();
+    painter.draw(&target, back, front).unwrap();
     read_pixels(&device, &target)
+}
+
+fn plain() -> Vec<Op> {
+    vec![Op::Sky(vec![(0.0, PLAIN), (1.0, PLAIN)])]
 }
 
 fn at(pixels: &[[u8; 4]], x: u32, y: u32) -> [u8; 4] {
     pixels[(y * SIZE.0 + x) as usize]
 }
-
-fn plain(content: Content) -> Picture {
-    Picture {
-        dark: true,
-        backdrop: Backdrop::Colour(0x204060),
-        content,
-        light: None,
-    }
-}
-
-const BACKDROP: [u8; 4] = [0x60, 0x40, 0x20, 255];
 
 fn area(left: i32, top: i32, right: i32, bottom: i32) -> Area {
     Area {
@@ -44,162 +40,157 @@ fn area(left: i32, top: i32, right: i32, bottom: i32) -> Area {
 }
 
 #[test]
-fn backdrop_colour_fills() {
-    let pixels = draw(&plain(Content::Nothing));
-    assert!(pixels.iter().all(|p| *p == BACKDROP));
+fn a_plain_colour_fills_the_picture() {
+    let pixels = draw(&plain(), &Front::default());
+    assert!(pixels.iter().all(|p| *p == PLAIN_PIXEL));
 }
 
 #[test]
-fn digital_clock_draws_inside_its_place() {
+fn a_glow_fades_to_nothing_at_its_edge() {
+    let mut back = plain();
+    back.push(Op::Glow {
+        at: (160.0, 90.0),
+        radius: (60.0, 60.0),
+        paint: Paint {
+            rgb: 0xFFFFFF,
+            alpha: 1.0,
+        },
+    });
+    let pixels = draw(&back, &Front::default());
+    let light = |x| at(&pixels, x, 90)[1];
+    assert!(light(160) > 240);
+    assert!(light(160) > light(180) && light(180) > light(200) && light(200) > 0x40);
+    assert_eq!(at(&pixels, 224, 90), PLAIN_PIXEL);
+}
+
+#[test]
+fn a_path_is_filled() {
+    let mut back = plain();
+    let white = Paint {
+        rgb: 0xFFFFFF,
+        alpha: 1.0,
+    };
+    let square = [(100.0, 50.0), (200.0, 50.0), (200.0, 150.0), (100.0, 150.0)];
+    back.push(engine::scene::art::straight(&square, white));
+    let pixels = draw(&back, &Front::default());
+    assert_eq!(at(&pixels, 150, 100), [255; 4]);
+    assert_eq!(at(&pixels, 95, 100), PLAIN_PIXEL);
+}
+
+#[test]
+fn a_clock_stays_inside_its_area() {
     let place = area(80, 40, 240, 140);
-    let pixels = draw(&plain(Content::Digital {
-        place,
-        time: "12:34",
-        date: Some("Tuesday 22 December"),
-    }));
-    let mut inside_changed = 0;
+    let front = Front {
+        area: place,
+        ops: face::digital(
+            place,
+            "12:34",
+            Some("Tuesday 22 December"),
+            face::ink(false),
+        ),
+    };
+    let pixels = draw(&plain(), &front);
+    let mut changed = 0;
     for y in 0..SIZE.1 {
         for x in 0..SIZE.0 {
-            let p = at(&pixels, x, y);
-            // The shadow may reach two pixels past the place.
-            let near = x as i32 >= place.left - 2
-                && x as i32 <= place.right + 2
-                && y as i32 >= place.top - 2
-                && y as i32 <= place.bottom + 2;
-            if !near {
-                assert_eq!(p, BACKDROP, "changed outside at {x},{y}");
-            } else if p != BACKDROP {
-                inside_changed += 1;
-            }
+            let (px, py) = (x as i32, y as i32);
+            let inside =
+                px >= place.left && px < place.right && py >= place.top && py < place.bottom;
+            let different = at(&pixels, x, y) != PLAIN_PIXEL;
+            assert!(inside || !different, "changed outside at {x},{y}");
+            changed += usize::from(different);
         }
     }
-    assert!(inside_changed > 200, "text was drawn: {inside_changed}");
+    assert!(changed > 200, "text was drawn: {changed}");
 }
 
 #[test]
-fn analogue_hands_point_right_way() {
-    let place = area(70, 0, 250, 180);
+fn hands_point_the_right_way() {
     let three = LocalTime {
         hour: 3,
         ..LocalTime::default()
     };
-    let pixels = draw(&plain(Content::Analogue {
-        place,
-        hands: hands(&three, false),
-        date: None,
-    }));
-    let (cx, cy, r) = (160u32, 90u32, 90.0f32);
-    let bright = |p: [u8; 4]| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]) > 600;
-    // The hour hand points to 3, the minute hand to 12.
-    assert!(
-        bright(at(&pixels, cx + (r * 0.35) as u32, cy)),
-        "hour hand toward 3"
-    );
-    assert!(
-        bright(at(&pixels, cx, cy - (r * 0.5) as u32)),
-        "minute hand toward 12"
-    );
-    assert!(
-        !bright(at(&pixels, cx - (r * 0.35) as u32, cy)),
-        "nothing toward 9"
-    );
+    let place = area(70, 0, 250, 180);
+    let front = Front {
+        area: place,
+        ops: face::analogue(place, hands(&three, false), None, face::ink(false)),
+    };
+    let pixels = draw(&plain(), &front);
+    let bright = |x, y| at(&pixels, x, y).iter().take(3).all(|c| *c > 200);
+    assert!(bright(191, 90), "hour hand toward 3");
+    assert!(bright(160, 45), "minute hand toward 12");
+    assert!(!bright(128, 90), "nothing toward 9");
 }
 
 #[test]
-fn calendar_marks_today() {
+fn a_calendar_marks_today() {
     let today = LocalTime {
         year: 2026,
         month: 12,
         day: 22,
         ..LocalTime::default()
     };
-    let month = calendar::month(&today, 0);
     let labels = ["M", "T", "W", "T", "F", "S", "S"].map(String::from);
-    let pixels = draw(&plain(Content::Calendar {
-        place: area(20, 10, 300, 170),
-        title: "December 2026",
-        labels: &labels,
-        month: &month,
-        week_numbers: true,
-    }));
-    // The dark mode accent, a warm peach.
+    let place = area(20, 10, 300, 170);
+    let month = calendar::month(&today, 0);
+    let ops = face::calendar(place, "December", &labels, &month, true, face::ink(false));
+    let pixels = draw(&plain(), &Front { area: place, ops });
     let accent = pixels
         .iter()
-        .filter(|p| p[2] > 0xF0 && p[1] > 0xC0 && p[0] > 0x90 && p[0] < 0xC0)
+        .filter(|p| **p == [0x5C, 0xB4, 0xFF, 255])
         .count();
     assert!(accent > 30, "today is marked: {accent}");
 }
 
 #[test]
-fn hills_dawn_and_dusk_differ() {
-    let hills = |dark| Picture {
-        dark,
-        backdrop: Backdrop::Hills { offset: (0.0, 0.0) },
-        content: Content::Nothing,
-        light: None,
-    };
-    let mean = |pixels: &[[u8; 4]]| {
-        pixels
-            .iter()
-            .map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2]))
-            .sum::<u64>()
-            / pixels.len() as u64
-    };
-    let (dawn, dusk) = (draw(&hills(false)), draw(&hills(true)));
-    assert!(mean(&dawn) > mean(&dusk) + 60, "dawn is lighter");
-    assert!(
-        dawn.iter().all(|p| p[3] == 255),
-        "the hills cover everything"
-    );
-}
-
-#[test]
-fn hills_move_with_the_mouse() {
-    let hills = |x| Picture {
-        dark: true,
-        backdrop: Backdrop::Hills { offset: (x, 0.0) },
-        content: Content::Nothing,
-        light: None,
-    };
-    let (left, right) = (draw(&hills(-1.0)), draw(&hills(1.0)));
-    let differ = left.iter().zip(&right).filter(|(a, b)| a != b).count();
-    assert!(differ > 1000, "{differ} pixels moved");
-}
-
-#[test]
-fn light_follows_the_mouse() {
-    let lit = draw(&Picture {
-        light: Some((60.0, 60.0)),
-        ..plain(Content::Nothing)
-    });
-    let sum = |p: [u8; 4]| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
-    assert!(
-        sum(at(&lit, 60, 60)) > sum(BACKDROP) + 30,
-        "bright under the mouse"
-    );
-    assert_eq!(at(&lit, 300, 170), BACKDROP, "untouched far away");
-}
-
-#[test]
-fn hill_layers_are_cached_per_size_and_time() {
+fn the_clock_is_drawn_again_only_when_it_changes() {
     let device = new_device(D3D11_CREATE_DEVICE_BGRA_SUPPORT).unwrap();
-    let target = bgra_texture(
-        &device,
-        SIZE,
-        &vec![[0, 0, 0, 255]; (SIZE.0 * SIZE.1) as usize],
-    );
+    let pixels = vec![[0; 4]; (SIZE.0 * SIZE.1) as usize];
+    let target = bgra_texture(&device, SIZE, &pixels);
     let mut painter = Painter::new(&device).unwrap();
-    let hills = |dark| Picture {
-        dark,
-        backdrop: Backdrop::Hills { offset: (0.0, 0.0) },
-        content: Content::Nothing,
-        light: None,
+    let place = area(80, 40, 240, 140);
+    let clock = |time| Front {
+        area: place,
+        ops: face::digital(place, time, None, face::ink(false)),
     };
-    painter.draw(&target, &hills(true)).unwrap();
-    painter.draw(&target, &hills(true)).unwrap();
-    assert_eq!(painter.cached_hills(), 1);
-    painter.draw(&target, &hills(false)).unwrap();
-    assert_eq!(painter.cached_hills(), 2);
-    painter.keep_only(SIZE, false);
-    assert_eq!(painter.cached_hills(), 1);
+    painter.draw(&target, &plain(), &clock("12:34")).unwrap();
+    let first = read_pixels(&device, &target);
+    painter.draw(&target, &plain(), &clock("12:34")).unwrap();
+    assert_eq!(read_pixels(&device, &target), first);
+    painter.draw(&target, &plain(), &clock("12:35")).unwrap();
+    assert_ne!(read_pixels(&device, &target), first);
+    painter.draw(&target, &plain(), &Front::default()).unwrap();
+    assert!(painter.front.is_none(), "its memory is free again");
+}
+
+#[test]
+fn light_mode_is_lighter_in_every_scene() {
+    let now = LocalTime {
+        year: 2026,
+        month: 12,
+        day: 22,
+        ..LocalTime::default()
+    };
+    for scene in Scene::all() {
+        let mean = |dark| {
+            let back = Stage::default().draw(
+                &scene,
+                &Moment {
+                    size: SIZE,
+                    dark,
+                    t: 20.0,
+                    now: &now,
+                    mouse: None,
+                },
+            );
+            let pixels = draw(&back, &Front::default());
+            let sum: u64 = pixels
+                .iter()
+                .map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2]))
+                .sum();
+            sum / pixels.len() as u64
+        };
+        let (light, dark) = (mean(false), mean(true));
+        assert!(light > dark + 60, "{scene:?}: {light} and {dark}");
+    }
 }

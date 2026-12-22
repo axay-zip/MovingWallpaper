@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { flushSync, mount, unmount } from 'svelte'
 import Library from './Library.svelte'
 import { mockBridge, mockState } from '../lib/mock'
+import { sceneEntries } from '../lib/scenes'
 
 let app: Record<string, unknown> | undefined
 
@@ -39,16 +40,17 @@ describe('Library', () => {
     expect(bridge.requests).toContainEqual({ type: 'set_settings', data: { wallpaper_on: false } })
   })
 
-  it('add_scene_menu_sends_request', async () => {
-    const bridge = library()
-    button('Add a scene')!.click()
+  it('scenes stand in the library like any wallpaper', async () => {
+    const state = mockState()
+    state.settings.library = [...sceneEntries(11), ...state.settings.library]
+    library(state)
+    const tiles = [...document.querySelectorAll('[data-tile]')] as HTMLElement[]
+    const names = tiles.map((t) => t.querySelector('.name')!.textContent)
+    expect(names).toEqual(['Lantern clock', 'Sea calendar', 'Koi pond', 'waves', 'stars'])
+    expect(button('Add a scene')).toBeUndefined()
+    tiles[2].click()
     await settle()
-    button('Moving hills')!.click()
-    await settle()
-    expect(bridge.requests).toContainEqual({
-      type: 'add_scene',
-      data: { kind: 'hills', follow_mouse: true, light: true },
-    })
+    expect(document.body.textContent).toContain('The koi come to the mouse')
   })
 
   it('empty_library_invites_adding', () => {

@@ -65,14 +65,14 @@ pub fn unit_for(scene: &Scene) -> Unit {
     match scene {
         Scene::Clock(c) if c.seconds => Unit::Second,
         Scene::Clock(_) => Unit::Minute,
-        Scene::Calendar(_) | Scene::Hills(_) => Unit::Day,
+        Scene::Calendar(_) | Scene::Pond(_) => Unit::Day,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{CalendarOptions, ClockOptions, HillsOptions};
+    use crate::scene::{CalendarOptions, ClockOptions, PondOptions};
 
     fn at(hour: u8, minute: u8, second: u8, millis: u16) -> LocalTime {
         LocalTime {
@@ -167,6 +167,6 @@ mod tests {
             unit_for(&Scene::Calendar(CalendarOptions::default())),
             Unit::Day
         );
-        assert_eq!(unit_for(&Scene::Hills(HillsOptions::default())), Unit::Day);
+        assert_eq!(unit_for(&Scene::Pond(PondOptions::default())), Unit::Day);
     }
 }

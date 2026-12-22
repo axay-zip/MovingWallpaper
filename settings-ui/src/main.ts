@@ -29,6 +29,8 @@ const inBrowser = import.meta.env.DEV && !window.__TAURI_INTERNALS__
 async function devBridge(): Promise<Bridge> {
   const { mockBridge, mockState } = await import('./lib/mock')
   const state = mockState()
+  const { sceneEntries } = await import('./lib/scenes')
+  state.settings.library = [...sceneEntries(11), ...state.settings.library]
   if (asked.get('theme') === 'dark' || asked.get('theme') === 'light') state.settings.theme = boot.theme
   return mockBridge({ reachable: true, state })
 }

@@ -1109,14 +1109,27 @@ fn repeated_frames_are_not_drawn_again() {
 
 #[test]
 fn a_scene_plays_through_a_session() {
-    use engine::scene::{ClockOptions, Scene};
+    use engine::scene::{Backdrop, ClockOptions, PondOptions, Scene};
+    let clock = Scene::Clock(ClockOptions {
+        seconds: true,
+        backdrop: Backdrop::Colour { color: 0 },
+        ..ClockOptions::default()
+    });
+    let drawn = frames_of(clock);
+    assert!(
+        (2..=5).contains(&drawn),
+        "about one frame a second: {drawn}"
+    );
+    let drawn = frames_of(Scene::Pond(PondOptions::default()));
+    assert!((25..=80).contains(&drawn), "it moves smoothly: {drawn}");
+}
+
+/// How many frames a scene draws in 2.3 seconds.
+fn frames_of(scene: engine::scene::Scene) -> usize {
     let windows = HiddenWindows::row(1);
     let (sender, events) = channel();
     let setup = crate::scene::SceneSetup {
-        scene: Scene::Clock(ClockOptions {
-            seconds: true,
-            ..ClockOptions::default()
-        }),
+        scene,
         size: (320, 180),
         area: area(0, 0, 320, 180),
         work: area(0, 0, 320, 180),
@@ -1132,11 +1145,8 @@ fn a_scene_plays_through_a_session() {
     ));
     std::thread::sleep(Duration::from_millis(2_300));
     let drawn = session.shared.drawn.lock().unwrap().len();
-    assert!(
-        (2..=5).contains(&drawn),
-        "about one frame a second: {drawn}"
-    );
     drop(session);
+    drawn
 }
 
 #[test]
@@ -1183,7 +1193,7 @@ fn a_clock_goes_on_with_the_present_after_a_pause() {
 #[test]
 #[ignore = "takes a minute; a measurement, not a check"]
 fn scene_cost() {
-    use engine::scene::{ClockOptions, HillsOptions, Scene};
+    use engine::scene::{Backdrop, CalendarOptions, ClockOptions, PondOptions, Scene};
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
     let cpu = || {
@@ -1200,17 +1210,24 @@ fn scene_cost() {
     };
     for (name, scene) in [
         (
-            "clock with seconds",
+            "clock with seconds on lanterns",
             Scene::Clock(ClockOptions {
                 seconds: true,
                 ..ClockOptions::default()
             }),
         ),
         (
-            "clock without seconds",
-            Scene::Clock(ClockOptions::default()),
+            "clock on a colour",
+            Scene::Clock(ClockOptions {
+                backdrop: Backdrop::Colour { color: 0x204060 },
+                ..ClockOptions::default()
+            }),
         ),
-        ("hills, mouse still", Scene::Hills(HillsOptions::default())),
+        (
+            "calendar at sea",
+            Scene::Calendar(CalendarOptions::default()),
+        ),
+        ("pond", Scene::Pond(PondOptions::default())),
     ] {
         let windows = HiddenWindows::row(1);
         let (sender, events) = channel();
@@ -1232,7 +1249,7 @@ fn scene_cost() {
             events.recv_timeout(LONG),
             Ok(SessionEvent::FirstFrame { .. })
         ));
-        // Past the first drawing of the hills' layers.
+        // Past the first drawing.
         std::thread::sleep(Duration::from_secs(3));
         let (before, frames_before) = (cpu(), session.shared.drawn.lock().unwrap().len());
         let seconds = 15;

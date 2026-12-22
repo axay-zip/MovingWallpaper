@@ -2,7 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::render::new_device;
-use engine::scene::{CalendarOptions, ClockOptions, HillsOptions};
+use engine::scene::art::Op;
+use engine::scene::{Backdrop, CalendarOptions, ClockOptions, PondOptions};
 use windows::Win32::Graphics::Direct3D11::D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 
 #[derive(Default)]
@@ -126,8 +127,22 @@ fn source(scene: Scene, world: Fake, reduced_motion: bool) -> SceneSource<Fake> 
 fn clock(seconds: bool) -> Scene {
     Scene::Clock(ClockOptions {
         seconds,
+        backdrop: PLAIN,
         ..ClockOptions::default()
     })
+}
+
+/// On a plain colour, so only the clock changes.
+const PLAIN: Backdrop = Backdrop::Colour { color: 0x204060 };
+
+fn shown(s: &SceneSource<Fake>) -> Vec<String> {
+    let ops = &s.drawn.as_ref().unwrap().ops;
+    ops.iter()
+        .filter_map(|op| match op {
+            Op::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Takes the next frame and moves the pretend time to when it is due.
@@ -183,18 +198,17 @@ fn the_time_shown_is_the_time_when_due() {
     let mut s = source(clock(false), world.clone(), false);
     take(&mut s, &world);
     s.next().unwrap().unwrap();
-    assert_eq!(
-        s.drawn.as_ref().unwrap().texts[0],
-        "10:01",
-        "drawn ahead for 10:01"
-    );
+    assert_eq!(shown(&s)[0], "10:01", "drawn ahead for 10:01");
 }
 
 #[test]
 fn calendar_redraws_at_midnight() {
     let world = Fake::at(23, 59, 0, 0);
     let mut s = source(
-        Scene::Calendar(CalendarOptions::default()),
+        Scene::Calendar(CalendarOptions {
+            backdrop: PLAIN,
+            ..CalendarOptions::default()
+        }),
         world.clone(),
         false,
     );
@@ -203,41 +217,40 @@ fn calendar_redraws_at_midnight() {
 }
 
 #[test]
-fn hills_follow_then_settle_and_repeat() {
-    let world = Fake::at(10, 0, 0, 0);
-    let hills = Scene::Hills(HillsOptions::default());
-    let mut s = source(hills, world.clone(), false);
-    take(&mut s, &world);
-    world.mouse(1800, 200);
-    // While the hills catch up: about 30 frames a second, each new.
-    let (first, repeat) = take(&mut s, &world);
-    assert!(!repeat);
-    let (second, _) = take(&mut s, &world);
-    assert_eq!(second - first, MOVING_MS * MS);
-    // Once settled, a look four times a second, and nothing new to draw.
-    let mut last = second;
-    let mut repeats = 0;
-    for _ in 0..80 {
-        let (due, repeat) = take(&mut s, &world);
-        if repeat {
-            repeats += 1;
-            assert_eq!(due - last, LOOK_MS * MS);
+fn a_moving_scene_gives_thirty_new_frames_a_second() {
+    for scene in Scene::all() {
+        let world = Fake::at(10, 0, 0, 0);
+        let mut s = source(scene, world.clone(), false);
+        for i in 0..40 {
+            assert_eq!(take(&mut s, &world), (i * MOVING_MS * MS, false));
         }
-        last = due;
     }
-    assert!(repeats > 10, "settled: {repeats} repeats");
 }
 
 #[test]
-fn reduced_motion_keeps_the_hills_still() {
+fn a_moving_scene_does_not_catch_up_after_a_stop() {
     let world = Fake::at(10, 0, 0, 0);
-    let hills = Scene::Hills(HillsOptions::default());
-    let mut s = source(hills, world.clone(), true);
+    let mut s = source(Scene::all()[0], world.clone(), false);
+    take(&mut s, &world);
+    world.go_to(60_000 * MS);
+    assert_eq!(take(&mut s, &world).0, 60_000 * MS);
+    assert_eq!(take(&mut s, &world).0, (60_000 + MOVING_MS) * MS);
+}
+
+#[test]
+fn reduced_motion_stands_still_but_keeps_the_time() {
+    let world = Fake::at(10, 0, 0, 0);
+    let pond = Scene::Pond(PondOptions::default());
+    let mut s = source(pond, world.clone(), true);
     take(&mut s, &world);
     world.mouse(1800, 200);
     for _ in 0..5 {
         assert!(take(&mut s, &world).1, "nothing new to draw");
     }
+    let mut s = source(Scene::Clock(ClockOptions::default()), world.clone(), true);
+    take(&mut s, &world);
+    take_new(&mut s, &world);
+    assert_eq!(shown(&s)[0], "10:01");
 }
 
 #[test]
@@ -258,7 +271,7 @@ fn after_a_long_sleep_the_time_is_right_at_once() {
     world.go_to(woke);
     let (due, repeat) = take(&mut s, &world);
     assert!(!repeat && due - woke <= 1000 * MS);
-    assert_eq!(s.drawn.as_ref().unwrap().texts[0], "12:05");
+    assert_eq!(shown(&s)[0], "12:05");
 }
 
 #[test]
@@ -276,7 +289,7 @@ fn seeking_goes_on_from_that_time_with_the_present() {
         "at once, and not before the time asked for"
     );
     assert!(!frame.repeat);
-    assert_eq!(s.drawn.as_ref().unwrap().texts[0], "10:01");
+    assert_eq!(shown(&s)[0], "10:01");
 }
 
 #[test]
@@ -285,5 +298,5 @@ fn a_bare_scene_has_no_time_on_it() {
     let mut s = source(clock(false), world.clone(), false);
     s.setup.bare = true;
     s.next().unwrap().unwrap();
-    assert!(s.drawn.as_ref().unwrap().texts.is_empty());
+    assert!(shown(&s).is_empty());
 }

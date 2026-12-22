@@ -3,7 +3,7 @@ import { flushSync, mount, unmount } from 'svelte'
 import ApplyPanel from './ApplyPanel.svelte'
 import { mockBridge, mockInspection, mockState } from '../lib/mock'
 import type { Inspection, Scene, Wallpaper } from '../lib/protocol'
-import { defaultScene } from '../lib/scenes'
+import { SCENES } from '../lib/scenes'
 
 let app: Record<string, unknown> | undefined
 
@@ -108,7 +108,7 @@ describe('ApplyPanel with a scene', () => {
       fit: 'fill',
       speed: 1,
       volume: 0,
-      scene: { ...defaultScene('clock') } as Scene,
+      scene: { ...SCENES[0] } as Scene,
     }
     state.settings.library.push(clock)
     const inspection = mockInspection()
@@ -130,7 +130,7 @@ describe('ApplyPanel with a scene', () => {
   it('scene_panel_shows_scene_options', async () => {
     await openScene()
     const text = document.body.textContent ?? ''
-    expect(text).toContain('Clock')
+    expect(text).toContain('Lantern clock')
     expect(text).toContain('Drawn by the app')
     expect(control('Analogue')).toBeDefined()
     expect(control('Show seconds')).toBeDefined()

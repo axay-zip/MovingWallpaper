@@ -1,22 +1,22 @@
-//! Draws each scene once at 1280 x 720 and writes the raw BGRA pixels to
-//! `<out>/<name>.bgra`, to look at while developing. Not run by tests.
+//! Draws each scene at a few moments, 1600 x 900, and writes the raw BGRA
+//! pixels to `<out>/<name>.bgra`, to look at while developing. Not run by
+//! tests.
 //!
 //! `cargo run -p platform-windows --example scene_preview -- <out folder>`
 
 use std::path::PathBuf;
 
 use engine::pause::Area;
-use engine::scene::Place;
-use engine::scene::calendar;
 use engine::scene::clock::{LocalTime, hands};
 use engine::scene::layout::place;
-use platform_windows::scene::draw::{Backdrop, Content, Painter, Picture};
+use engine::scene::{Moment, Place, Scene, Stage, calendar, face};
+use platform_windows::scene::draw::{Front, Painter};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 
-const SIZE: (u32, u32) = (1280, 720);
+const SIZE: (u32, u32) = (1600, 900);
 
 fn texture(
     device: &ID3D11Device,
@@ -76,11 +76,11 @@ fn main() {
     let area = Area {
         left: 0,
         top: 0,
-        right: 1280,
-        bottom: 720,
+        right: 1600,
+        bottom: 900,
     };
     let work = Area {
-        bottom: 690,
+        bottom: 860,
         ..area
     };
     let now = LocalTime {
@@ -96,63 +96,60 @@ fn main() {
     let month = calendar::month(&now, 0);
     let labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(String::from);
 
-    let pictures: Vec<(&str, Picture)> = vec![
-        (
-            "digital-dusk",
-            Picture {
-                dark: true,
-                backdrop: Backdrop::Hills { offset: (0.0, 0.0) },
-                content: Content::Digital {
-                    place: place(work, area, Place::Centre, 0.3, 2.2),
-                    time: "21:47",
-                    date: Some("Tuesday 22 December"),
-                },
-                light: None,
-            },
-        ),
-        (
-            "analogue-dawn",
-            Picture {
-                dark: false,
-                backdrop: Backdrop::Hills { offset: (0.0, 0.0) },
-                content: Content::Analogue {
-                    place: place(work, area, Place::TopRight, 0.4, 1.0),
-                    hands: hands(&now, true),
-                    date: Some("22 Dec"),
-                },
-                light: None,
-            },
-        ),
-        (
-            "calendar-colour",
-            Picture {
-                dark: true,
-                backdrop: Backdrop::Colour(0x1E2649),
-                content: Content::Calendar {
-                    place: place(work, area, Place::Centre, 0.55, 1.15),
-                    title: "December 2026",
-                    labels: &labels,
-                    month: &month,
-                    week_numbers: true,
-                },
-                light: None,
-            },
-        ),
-        (
-            "hills-mouse",
-            Picture {
-                dark: true,
-                backdrop: Backdrop::Hills {
-                    offset: (0.8, -0.3),
-                },
-                content: Content::Nothing,
-                light: Some((900.0, 300.0)),
-            },
-        ),
-    ];
+    let whole = area;
+    let front = |scene: &Scene, dark: bool| {
+        let ink = face::ink(scene.light_behind(dark));
+        match scene {
+            Scene::Clock(_) if dark => {
+                let area = place(work, area, Place::Centre, 0.25, 2.4);
+                let ops = face::digital(area, "21:47", Some("Tuesday 22 December"), ink);
+                Front::new(area, whole, ops)
+            }
+            Scene::Clock(_) => {
+                let area = place(work, area, Place::Centre, 0.42, 1.0);
+                let ops = face::analogue(area, hands(&now, true), Some("22 Dec"), ink);
+                Front::new(area, whole, ops)
+            }
+            Scene::Calendar(c) => {
+                let area = place(work, area, c.place, c.size, 7.0 * 1.35 / 8.4);
+                let ops = face::calendar(area, "December 2026", &labels, &month, false, ink);
+                Front::new(area, whole, ops)
+            }
+            Scene::Pond(_) => Front::default(),
+        }
+    };
+    let mut pictures = Vec::new();
+    for scene in Scene::all() {
+        for dark in [true, false] {
+            let mut stage = Stage::default();
+            for frame in 0..=(30 * 20) {
+                let t = f64::from(frame) / 30.0;
+                // The mouse wanders over the right half.
+                let mouse = (
+                    1050.0 + 160.0 * (t as f32 * 0.9).sin(),
+                    430.0 + 90.0 * (t as f32 * 1.3).cos(),
+                );
+                let back = stage.draw(
+                    &scene,
+                    &Moment {
+                        size: SIZE,
+                        dark,
+                        t,
+                        now: &now,
+                        mouse: Some(mouse),
+                    },
+                );
+                if frame % 300 == 0 && frame > 0 {
+                    let mode = if dark { "dark" } else { "light" };
+                    let name = format!("{}-{mode}-{}", scene.word(), frame / 30);
+                    pictures.push((name, back, front(&scene, dark)));
+                }
+            }
+        }
+    }
 
-    for (name, picture) in pictures {
-        painter.draw(&target, &picture).unwrap();
+    for (name, back, front) in pictures {
+        painter.draw(&target, &back, &front).unwrap();
         unsafe {
             context.CopyResource(&staging, &target);
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
