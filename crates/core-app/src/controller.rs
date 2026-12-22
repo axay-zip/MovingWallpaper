@@ -48,6 +48,15 @@ pub trait Platform {
     fn now_ms(&self) -> u64;
     fn exists(&self, path: &Path) -> bool;
     fn app_windows(&self) -> Vec<AppWindow>;
+    /// A display's size in pixels. Areas are in pixels too, except on a Mac.
+    fn pixels(&self, d: &Display) -> (u32, u32) {
+        area_size(d.area)
+    }
+    /// Whether the wallpaper shows through the system's own bars whatever the
+    /// settings say, as it does on a Mac.
+    fn bars_see_through(&self) -> bool {
+        false
+    }
     fn computer(&self) -> Computer;
     fn usage(&self) -> Usage;
     fn limits(&self) -> Limits;
@@ -355,7 +364,7 @@ impl<P: Platform> Controller<P> {
         let Some(screen) = candidates
             .into_iter()
             .map(|d| {
-                let (width, height) = area_size(d.area);
+                let (width, height) = self.platform.pixels(d);
                 Screen { width, height }
             })
             .max_by_key(|s| u64::from(s.width) * u64::from(s.height))
@@ -779,6 +788,9 @@ impl<P: Platform> Controller<P> {
                 | TaskbarStatus::TurnedOff(_)
                 | TaskbarStatus::Failed(_)
         );
+        if self.platform.bars_see_through() {
+            return true;
+        }
         if !self.settings.taskbar.on || not_applied {
             return false;
         }
@@ -1174,6 +1186,7 @@ impl<P: Platform> Controller<P> {
 
     pub fn state(&self) -> State {
         State {
+            system: protocol::System::HERE,
             settings: self.settings.clone(),
             displays: self.displays.clone(),
             usage: self.platform.usage(),
@@ -1326,7 +1339,7 @@ impl<P: Platform> Controller<P> {
             .iter()
             .filter(|d| displays.is_empty() || displays.contains(&d.id))
             .map(|d| {
-                let (width, height) = area_size(d.area);
+                let (width, height) = self.platform.pixels(d);
                 Screen { width, height }
             })
             .collect()

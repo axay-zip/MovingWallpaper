@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::controller::{Controller, Launch, Platform, Played};
 use crate::crash_guard::{CrashGuard, Start};
+use crate::shared::{brand, next_wallpaper};
 use engine::explorer::Watchdog;
 use engine::settings::{Loaded, Settings};
 use platform_windows::pipe::{Incoming, Server, connect, pipe_name};
@@ -43,20 +44,6 @@ const SHELL_CHECK_MS: u32 = 2000;
 /// move its windows then.
 const SYNC_CHECK_MS: u32 = 250;
 const SYNC_CHECKS: u32 = 20;
-
-/// The app's name, kept only in branding.toml.
-fn brand() -> (String, String) {
-    let text = include_str!("../../../branding.toml");
-    let table: toml::Table = toml::from_str(text).expect("branding.toml is valid");
-    let get = |k: &str| {
-        table
-            .get(k)
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string()
-    };
-    (get("name"), get("identifier"))
-}
 
 struct App {
     ctl: Controller<Real>,
@@ -518,7 +505,7 @@ fn tray_message(app: &mut App, command: usize) {
                 .any(|r| *r == engine::pause::Reason::User);
             Request::Pause(!paused)
         }
-        tray::NEXT => match next_wallpaper(&app.ctl) {
+        tray::NEXT => match next_wallpaper(app.ctl.settings()) {
             Some(r) => r,
             None => return,
         },
@@ -549,28 +536,6 @@ fn sync_tray(app: &App) {
         let s = app.ctl.settings();
         t.set_checks(s.wallpaper_on, s.taskbar.on);
     }
-}
-
-/// The library entry after the one on the main display, on every display.
-fn next_wallpaper(ctl: &Controller<Real>) -> Option<Request> {
-    let s = ctl.settings();
-    let playable: Vec<u64> = s
-        .library
-        .iter()
-        .filter(|w| w.is_supported())
-        .map(|w| w.id)
-        .collect();
-    if playable.is_empty() {
-        return None;
-    }
-    let current = s.assigned.values().next().copied();
-    let at = current.and_then(|c| playable.iter().position(|id| *id == c));
-    let next = playable[at.map_or(0, |i| (i + 1) % playable.len())];
-    Some(Request::Apply {
-        id: next,
-        displays: vec![],
-        confirmed: true,
-    })
 }
 
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -714,46 +679,6 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The value of the first `"version": "..."` in a JSON file.
-    fn version_in(json: &str) -> Option<&str> {
-        let after = json.split_once("\"version\"")?.1;
-        let value = after.split_once(':')?.1.trim_start().strip_prefix('"')?;
-        value.split_once('"').map(|(v, _)| v)
-    }
-
-    #[test]
-    fn version_is_read_from_json() {
-        assert_eq!(
-            version_in(r#"{ "name": "x", "version": "1.2.3" }"#),
-            Some("1.2.3")
-        );
-        assert_eq!(
-            version_in(r#"{"version":"0.0.1","other":"version"}"#),
-            Some("0.0.1")
-        );
-        assert_eq!(version_in(r#"{ "name": "x" }"#), None);
-    }
-
-    #[test]
-    fn one_version_everywhere() {
-        let app = env!("CARGO_PKG_VERSION");
-        let package = include_str!("../../../settings-ui/package.json");
-        let tauri = include_str!("../../../settings-ui/src-tauri/tauri.conf.json");
-        assert_eq!(version_in(package), Some(app), "settings-ui/package.json");
-        assert_eq!(
-            version_in(tauri),
-            Some(app),
-            "settings-ui/src-tauri/tauri.conf.json"
-        );
-    }
-
-    #[test]
-    fn the_brand_comes_from_branding_toml() {
-        let (name, identifier) = brand();
-        assert!(!name.is_empty());
-        assert!(!identifier.is_empty() && !identifier.contains(' '));
-    }
 
     #[test]
     fn places_use_the_config_folder() {

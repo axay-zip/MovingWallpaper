@@ -30,15 +30,17 @@
   })
   // What the window program handed over never changes; read once.
   const start = untrack(() => ({ page: boot.page, theme: boot.theme }))
-  const pages = [
+  const allPages = [
     ['library', 'Library'],
     ['displays', 'Displays'],
     ['performance', 'Performance'],
     ['taskbar', 'Taskbar'],
     ['settings', 'Settings'],
   ] as const
-  type Page = (typeof pages)[number][0] | 'welcome'
-  const known = (p: string): p is Page => p === 'welcome' || pages.some(([id]) => id === p)
+  /** A Mac has no taskbar to change. */
+  const pages = $derived(allPages.filter(([id]) => id !== 'taskbar' || core?.system !== 'mac'))
+  type Page = (typeof allPages)[number][0] | 'welcome'
+  const known = (p: string): p is Page => p === 'welcome' || allPages.some(([id]) => id === p)
   let page = $state<Page>(known(start.page) ? start.page : 'library')
   const textScale = untrack(() => boot.textScale ?? 1)
 

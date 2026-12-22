@@ -49,7 +49,7 @@ export type Backdrop = { kind: 'moving' } | { kind: 'colour'; color: number }
 
 export interface ClockOptions {
   face: 'digital' | 'analogue'
-  /** `null`: as Windows shows the time. */
+  /** `null`: as the system shows the time. */
   hours24: boolean | null
   seconds: boolean
   date: boolean
@@ -143,7 +143,11 @@ export interface Limits {
   max_size: [number, number] | null
 }
 
+/** Which system the app runs on. */
+export type System = 'windows' | 'mac'
+
 export interface State {
+  system: System
   settings: Settings
   displays: Display[]
   usage: Usage

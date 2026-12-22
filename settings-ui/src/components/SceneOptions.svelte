@@ -1,7 +1,12 @@
 <script lang="ts">
-  import type { Backdrop, Place, Scene } from '../lib/protocol'
+  import type { Backdrop, Place, Scene, System } from '../lib/protocol'
 
-  let { scene, id, onchange }: { scene: Scene; id: number; onchange: (s: Scene) => void } = $props()
+  let {
+    scene,
+    id,
+    system,
+    onchange,
+  }: { scene: Scene; id: number; system: System; onchange: (s: Scene) => void } = $props()
 
   const places: [Place, string][] = [
     ['top_left', 'Top left'],
@@ -21,7 +26,7 @@
 
   const hex = (c: number) => '#' + (c & 0xffffff).toString(16).padStart(6, '0')
   const backdropOf = (s: Scene): Backdrop | null => ('backdrop' in s ? s.backdrop : null)
-  const hours = (v: boolean | null) => (v === null ? 'windows' : v ? '24' : '12')
+  const hours = (v: boolean | null) => (v === null ? 'system' : v ? '24' : '12')
 </script>
 
 <fieldset class="scene">
@@ -38,10 +43,10 @@
         value={hours(scene.hours24)}
         onchange={(e) => {
           const v = e.currentTarget.value
-          set({ hours24: v === 'windows' ? null : v === '24' })
+          set({ hours24: v === 'system' ? null : v === '24' })
         }}
       >
-        <option value="windows">As Windows shows them</option>
+        <option value="system">{system === 'mac' ? 'As the Mac shows them' : 'As Windows shows them'}</option>
         <option value="24">24-hour</option>
         <option value="12">12-hour</option>
       </select>
@@ -111,7 +116,11 @@
     </div>
   {/if}
   {#if scene.kind === 'pond' || backdropOf(scene)?.kind === 'moving'}
-    <p class="aside">The picture stands still while Windows' animation effects are turned off.</p>
+    <p class="aside">
+      {system === 'mac'
+        ? 'The picture stands still while Reduce motion is on in the Accessibility settings.'
+        : "The picture stands still while Windows' animation effects are turned off."}
+    </p>
   {/if}
 </fieldset>
 

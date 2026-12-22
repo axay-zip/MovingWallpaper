@@ -8,14 +8,14 @@
 //! system; `win` and `mac` carry it out.
 
 #![windows_subsystem = "windows"]
-// The macOS program does not use the shared parts yet.
-#![cfg_attr(target_os = "macos", allow(dead_code))]
-
+// On a Mac the taskbar and the smaller copies stay unused.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod controller;
 mod crash_guard;
 mod logfile;
 #[cfg(target_os = "macos")]
 mod mac;
+mod shared;
 #[cfg(windows)]
 mod win;
 

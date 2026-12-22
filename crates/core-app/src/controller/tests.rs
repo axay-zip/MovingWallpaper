@@ -54,6 +54,8 @@ struct Fake {
     front: Option<Special>,
     last_play: Option<Play>,
     attach: Result<(), String>,
+    /// As on a Mac: areas in points, and bars the wallpaper shows through.
+    mac: bool,
 }
 
 impl Fake {
@@ -81,6 +83,7 @@ impl Fake {
             front: None,
             last_play: None,
             attach: Ok(()),
+            mac: false,
         }
     }
 
@@ -105,6 +108,17 @@ impl Fake {
 }
 
 impl Platform for Fake {
+    fn pixels(&self, d: &Display) -> (u32, u32) {
+        let (w, h) = area_size(d.area);
+        if self.mac {
+            ((w as f32 * d.scale) as u32, (h as f32 * d.scale) as u32)
+        } else {
+            (w, h)
+        }
+    }
+    fn bars_see_through(&self) -> bool {
+        self.mac
+    }
     fn now_ms(&self) -> u64 {
         self.now.get()
     }
@@ -1965,4 +1979,39 @@ fn theme_change_asks_for_a_new_scene_still() {
     let asks = still_asks(&c, "A");
     c.windows_theme_changed();
     assert_eq!(still_asks(&c, "A"), asks + 1);
+}
+
+#[test]
+fn on_a_mac_the_picture_stays_under_the_menu_bar_and_dock() {
+    let d = display_with_taskbar();
+    let covered = |mac: bool| {
+        let s = playing_settings(std::slice::from_ref(&d));
+        let mut c = controller(s, vec![d.clone()]);
+        c.platform.mac = mac;
+        c.launch(Launch::Background, None);
+        c.platform.windows = vec![full(&d)];
+        c.windows_changed();
+        advance(&mut c, 11_100);
+        c
+    };
+    assert!(covered(false).platform.calls.contains(&Call::End(1)));
+    let c = covered(true);
+    assert!(c.platform.calls.contains(&Call::Hold(1)));
+    assert!(!c.platform.calls.contains(&Call::End(1)));
+}
+
+#[test]
+fn a_smaller_copy_is_made_for_the_pixels_of_the_screen() {
+    let mut d = display("A", 0, true);
+    d.scale = 2.0;
+    let mut c = controller(playing_settings(std::slice::from_ref(&d)), vec![d]);
+    c.platform.mac = true;
+    c.launch(Launch::Background, None);
+    let id = c.settings().library[0].id;
+    c.request(Request::Optimize(id));
+    let asked = c.platform.calls.iter().find_map(|call| match call {
+        Call::Optimize(_, _, screen, _) => Some((screen.width, screen.height)),
+        _ => None,
+    });
+    assert_eq!(asked, Some((3840, 2160)));
 }

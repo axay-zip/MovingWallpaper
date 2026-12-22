@@ -70,7 +70,7 @@
 
     {#if switchProblem}<p class="problem" role="alert">{switchProblem}</p>{/if}
     {#if !core.settings.wallpaper_on}
-      <p class="quiet">The moving wallpaper is off; your own background shows. The taskbar look can stay on.</p>
+      <p class="quiet">The moving wallpaper is off; your own background shows.{#if core.system !== 'mac'}{' '}The taskbar look can stay on.{/if}</p>
     {/if}
 
     {#if library.length === 0}

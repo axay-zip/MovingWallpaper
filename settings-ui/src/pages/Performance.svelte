@@ -6,6 +6,8 @@
   let { bridge, core, onstate }: { bridge: Bridge; core: State; onstate: (s: State) => void } = $props()
 
   const editor = new SettingsEditor(() => bridge, () => core, (state) => onstate(state))
+  const mac = $derived(core.system === 'mac')
+  const example = $derived(mac ? 'Chess' : 'game.exe')
   let program = $state('')
   let wrong = $state('')
 
@@ -13,12 +15,13 @@
     e.preventDefault()
     let name = program.trim().toLowerCase()
     if (name === '') return
-    // A path would never match: Windows reports programs by name only.
+    // A path would never match: programs are known by name only.
     if (/[\\/:]/.test(name)) {
-      wrong = 'Enter just the program name, such as game.exe, not where it is.'
+      wrong = `Enter just the program name, such as ${example}, not where it is.`
       return
     }
-    if (!name.endsWith('.exe')) name += '.exe'
+    if (mac) name = name.replace(/\.app$/, '')
+    else if (!name.endsWith('.exe')) name += '.exe'
     wrong = ''
     program = ''
     if (!editor.s.always_pause_for.includes(name)) void editor.set('always_pause_for', [...editor.s.always_pause_for, name])
@@ -77,7 +80,7 @@
     <form class="add" onsubmit={add}>
       <label class="row">
         <span class="label">Program name</span>
-        <input type="text" bind:value={program} placeholder="game.exe" spellcheck="false" autocomplete="off" />
+        <input type="text" bind:value={program} placeholder={example} spellcheck="false" autocomplete="off" />
       </label>
       <button type="submit">Add</button>
     </form>

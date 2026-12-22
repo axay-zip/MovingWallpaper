@@ -164,4 +164,27 @@ describe('App welcome', () => {
     expect(document.querySelector('h2')?.textContent).toBe('Library')
     expect(document.querySelector('nav')).not.toBeNull()
   })
+
+  it('a Mac has no taskbar page and no Windows wording', async () => {
+    const text: string[] = []
+    for (const system of ['windows', 'mac'] as const) {
+      const state = { ...mockState(), system }
+      const bridge = { ...mockBridge({ reachable: true }), request: async () => ({ type: 'state' as const, data: state }) }
+      app = mount(App, {
+        target: document.body,
+        props: { bridge, host: mockHost(), boot: { name: 'Test App', theme: 'light', page: 'settings' } },
+      })
+      await settle()
+      const about = document.querySelector('details')
+      about?.remove()
+      text.push(document.body.textContent ?? '')
+      unmount(app)
+      app = undefined
+      document.body.innerHTML = ''
+    }
+    expect(text[0]).toContain('Taskbar')
+    expect(text[0]).toContain('Windows')
+    expect(text[1]).not.toMatch(/Taskbar|Windows|installer/)
+    expect(text[1]).toContain('Same as macOS')
+  })
 })

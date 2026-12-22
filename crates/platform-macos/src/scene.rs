@@ -200,3 +200,43 @@ impl Drop for ScenePlayer {
         self.inner.playing.borrow_mut().stop_timer();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine::pause::Area;
+    use engine::scene::{CalendarOptions, ClockOptions, PondOptions, Scene};
+
+    /// Needs Metal, so it runs on a Mac only. The first place where the
+    /// shader is compiled.
+    #[test]
+    fn every_scene_is_drawn() {
+        let area = Area {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 360,
+        };
+        let scenes = [
+            Scene::Clock(ClockOptions::default()),
+            Scene::Calendar(CalendarOptions::default()),
+            Scene::Pond(PondOptions::default()),
+        ];
+        for scene in scenes {
+            let setup = SceneSetup {
+                scene,
+                size: (640, 360),
+                area,
+                work: area,
+                dark: true,
+                reduced_motion: true,
+                bare: false,
+            };
+            let picture = pixels(setup).unwrap();
+            assert_eq!(picture.len(), 640 * 360 * 4);
+            let first = &picture[..3];
+            let varied = picture.as_chunks::<4>().0.iter().any(|p| p[..3] != *first);
+            assert!(varied, "one flat colour for {scene:?}");
+        }
+    }
+}

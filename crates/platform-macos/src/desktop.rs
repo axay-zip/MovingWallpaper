@@ -11,7 +11,7 @@ use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{CALayer, CATransaction};
 
-use crate::geometry::to_appkit;
+use crate::geometry::{picture_in_window, to_appkit};
 
 /// A window that shows the wallpaper on one display. It never takes a click
 /// or the keyboard, so the desktop icons work as before.
@@ -19,6 +19,9 @@ pub struct Surface {
     window: Retained<NSWindow>,
     /// The engine's id of the display.
     pub display: String,
+    area: Area,
+    /// What one picture is spread over, when it covers several displays.
+    span: Option<Area>,
 }
 
 fn frame(area: Area, main_height: f64) -> NSRect {
@@ -60,10 +63,18 @@ impl Surface {
         Surface {
             window,
             display: display.id.clone(),
+            area: display.area,
+            span: None,
         }
     }
 
-    /// Shows `layer` over the whole window, in place of what was there.
+    /// For the layers shown from now on.
+    pub fn set_span(&mut self, span: Option<Area>) {
+        self.span = span;
+    }
+
+    /// Shows `layer` over the whole window, or the window's part of it when
+    /// the picture is spread, in place of what was there.
     pub fn set_layer(&self, layer: &CALayer) {
         let Some(root) = self.window.contentView().and_then(|view| view.layer()) else {
             return;
@@ -71,16 +82,28 @@ impl Surface {
         // Without this, the change would fade and slide.
         CATransaction::begin();
         CATransaction::setDisableActions(true);
-        layer.setFrame(root.bounds());
-        layer.setAutoresizingMask(
-            objc2_quartz_core::CAAutoresizingMask::LayerWidthSizable
-                | objc2_quartz_core::CAAutoresizingMask::LayerHeightSizable,
-        );
+        let r = picture_in_window(self.area, self.span);
+        layer.setFrame(NSRect::new(
+            NSPoint::new(r.x, r.y),
+            NSSize::new(r.width, r.height),
+        ));
         // SAFETY: the new list holds only a layer that is alive.
         unsafe {
             root.setSublayers(Some(&objc2_foundation::NSArray::from_slice(&[layer])));
         }
         CATransaction::commit();
+    }
+
+    /// Lets go of the picture and its memory.
+    pub fn clear(&self) {
+        if let Some(root) = self.window.contentView().and_then(|view| view.layer()) {
+            // SAFETY: no list at all is allowed.
+            unsafe { root.setSublayers(None) };
+        }
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.window.isVisible()
     }
 
     /// Behind everything else on its level, without making the app active.
@@ -92,8 +115,9 @@ impl Surface {
         self.window.orderOut(None);
     }
 
-    /// The display moved or changed its size.
-    pub fn move_to(&self, area: Area, main_height: f64) {
+    /// The display moved or changed its size. Its layer must be set again.
+    pub fn move_to(&mut self, area: Area, main_height: f64) {
+        self.area = area;
         self.window.setFrame_display(frame(area, main_height), true);
     }
 }

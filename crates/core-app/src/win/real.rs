@@ -25,6 +25,10 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_HIDE, ShowWindow}
 
 use super::{WM_OPTIMIZE, WM_SESSION, WM_STILL, WM_THUMBNAILS};
 use crate::controller::{Key, Platform, Play};
+use crate::shared::{
+    THUMBNAIL_SIDE, Thumbnails, default_name, default_twin, scene_id, scene_inspection,
+    thumbnail_setup, tidy_thumbnails,
+};
 use engine::taskbar::{Appearance, Command, PartInit, Special};
 
 /// Where the app keeps its things and what it is called.
@@ -50,8 +54,6 @@ pub enum OptimizeEvent {
 }
 
 const NOT_LARGER: &str = "This video is not larger than your screen needs";
-/// The longer side of a thumbnail: sharp on a tile at 200% scaling.
-const THUMBNAIL_SIDE: u32 = 480;
 
 pub struct Real {
     pub places: Places,
@@ -73,7 +75,7 @@ pub struct Real {
     copying: bool,
     can_encode: Option<bool>,
     /// Wallpaper id to its file and its thumbnail, for the library as last given.
-    thumbnail_list: Mutex<BTreeMap<u64, (PathBuf, PathBuf)>>,
+    thumbnail_list: Mutex<Thumbnails>,
     /// Thumbnails waiting to be made: media file, picture file.
     thumbnail_queue: Arc<Mutex<Vec<(PathBuf, PathBuf)>>>,
     pub server: Option<Server>,
@@ -241,7 +243,7 @@ impl Real {
                         .and_then(|id| scenes.lock().unwrap().get(&id).copied())
                     {
                         Some(scene) => platform_windows::make_scene_picture(
-                            thumbnail_setup(scene),
+                            thumbnail_setup(scene, platform_windows::theme::apps_dark()),
                             &part,
                             THUMBNAIL_SIDE,
                         ),
@@ -324,7 +326,7 @@ impl Platform for Real {
 
     fn inspect(&mut self, path: &Path, screens: &[Screen], quality: Quality) -> Option<Inspection> {
         if scene_id(path).is_some() {
-            return Some(scene_inspection(screens));
+            return Some(scene_inspection(screens, probe::limits("scene")));
         }
         let media = match probe::describe(path) {
             Ok(media) => media,
@@ -369,15 +371,7 @@ impl Platform for Real {
     }
 
     fn default_twin(&self, path: &Path, dark: bool) -> Option<PathBuf> {
-        if path.parent()? != self.defaults_folder() {
-            return None;
-        }
-        let name = path.file_name()?.to_str()?;
-        let shape = [Shape::Wide16x9, Shape::Ultra21x9, Shape::Tall9x16]
-            .into_iter()
-            .find(|s| [false, true].iter().any(|d| default_name(*s, *d) == name))?;
-        let twin = self.defaults_folder().join(default_name(shape, dark));
-        twin.is_file().then_some(twin)
+        default_twin(&self.defaults_folder(), path, dark)
     }
 
     fn start(&mut self, key: Key, play: &Play, displays: &[String], at: i64) {
@@ -633,22 +627,7 @@ impl Platform for Real {
             .filter_map(|w| Some((w.id, w.scene()?)))
             .collect();
         let dark = platform_windows::theme::apps_dark();
-        let wanted: BTreeMap<u64, (PathBuf, PathBuf)> = library
-            .iter()
-            .filter(|w| w.is_supported())
-            .map(|w| (w.id, (w.path.clone(), folder.join(thumbnail_name(w, dark)))))
-            .collect();
-        // Pictures of wallpapers that are gone, or whose file changed.
-        let keep: Vec<&PathBuf> = wanted.values().map(|(_, t)| t).collect();
-        if let Ok(entries) = std::fs::read_dir(&folder) {
-            for entry in entries.flatten() {
-                // A picture being written is the worker's to finish.
-                let writing = entry.path().extension().is_some_and(|e| e == "part");
-                if !writing && !keep.contains(&&entry.path()) {
-                    let _ = std::fs::remove_file(entry.path());
-                }
-            }
-        }
+        let wanted = tidy_thumbnails(&folder, library, dark);
         *self.thumbnail_list.lock().unwrap() = wanted.clone();
         let missing: Vec<(PathBuf, PathBuf)> =
             wanted.into_values().filter(|(_, t)| !t.is_file()).collect();
@@ -773,119 +752,4 @@ fn free_name(folder: &Path, original: &Path, size: (u32, u32)) -> PathBuf {
         })
         .find(|p| !p.exists())
         .expect("some number is free")
-}
-
-/// `<id>-<hash of the file name>.jpg`: a changed file gets a new picture.
-/// A scene's thumbnail changes with its options and with light or dark.
-fn thumbnail_name(w: &Wallpaper, dark: bool) -> String {
-    let mut key = w.path.to_string_lossy().to_lowercase();
-    if let Some(scene) = w.scene() {
-        key.push_str(&format!("{scene:?}{dark}"));
-    }
-    // FNV-1a: stable across versions, unlike the standard hasher.
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in key.bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("{}-{hash:016x}.jpg", w.id)
-}
-
-/// The library id of a scene entry, from its path `scene:<word>-<id>`.
-fn scene_id(path: &Path) -> Option<u64> {
-    let text = path.to_str()?.strip_prefix("scene:")?;
-    text.rsplit_once('-')?.1.parse().ok()
-}
-
-/// A scene as a 16:9 tile shows it.
-fn thumbnail_setup(scene: Scene) -> SceneSetup {
-    let area = engine::pause::Area {
-        left: 0,
-        top: 0,
-        right: 1920,
-        bottom: 1080,
-    };
-    SceneSetup {
-        scene,
-        size: (1920, 1080),
-        area,
-        work: area,
-        dark: platform_windows::theme::apps_dark(),
-        reduced_motion: true,
-        bare: false,
-    }
-}
-
-fn scene_inspection(screens: &[Screen]) -> Inspection {
-    let estimate = estimate::scene_estimate(screens);
-    let limits = probe::limits("scene");
-    let verdict = estimate::verdict(&estimate, &limits, Some(true));
-    Inspection {
-        media: engine::estimate::Media {
-            width: estimate.size.0,
-            height: estimate.size.1,
-            fps: 1.0,
-            codec: "scene".into(),
-            ten_bit: false,
-            file_bytes: 0,
-            kind: "scene".into(),
-        },
-        estimate,
-        limits,
-        hardware: Some(true),
-        verdict,
-        can_optimize: false,
-    }
-}
-
-/// `default-16x9-dawn.mp4` and so on, as `make-defaults` writes them.
-fn default_name(shape: Shape, dark: bool) -> String {
-    let tag = match shape {
-        Shape::Wide16x9 => "16x9",
-        Shape::Ultra21x9 => "21x9",
-        Shape::Tall9x16 => "9x16",
-    };
-    format!("default-{tag}-{}.mp4", if dark { "dusk" } else { "dawn" })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use engine::library::Fit;
-    use engine::scene::{ClockOptions, Face};
-
-    fn entry(kind: &str, path: &str, scene: Option<Scene>) -> Wallpaper {
-        Wallpaper {
-            id: 3,
-            kind: kind.into(),
-            path: path.into(),
-            fit: Fit::default(),
-            speed: 1.0,
-            volume: 0.0,
-            scene,
-        }
-    }
-
-    #[test]
-    fn scene_ids_from_paths() {
-        assert_eq!(scene_id(Path::new("scene:clock-3")), Some(3));
-        assert_eq!(scene_id(Path::new("scene:calendar-12")), Some(12));
-        assert_eq!(scene_id(Path::new("C:\\videos\\clock-3.mp4")), None);
-        assert_eq!(scene_id(Path::new("scene:clock")), None);
-    }
-
-    #[test]
-    fn scene_thumbnails_follow_options_and_mode() {
-        let clock = Scene::Clock(ClockOptions::default());
-        let analogue = Scene::Clock(ClockOptions {
-            face: Face::Analogue,
-            ..ClockOptions::default()
-        });
-        let a = entry("scene", "scene:clock-3", Some(clock));
-        let b = entry("scene", "scene:clock-3", Some(analogue));
-        assert_ne!(thumbnail_name(&a, false), thumbnail_name(&b, false));
-        assert_ne!(thumbnail_name(&a, false), thumbnail_name(&a, true));
-        let video = entry("video", "C:\\v.mp4", None);
-        assert_eq!(thumbnail_name(&video, false), thumbnail_name(&video, true));
-    }
 }

@@ -337,6 +337,7 @@ name = "core-app"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "platform-macos",
  "platform-windows",
  "protocol",
  "tempfile",
@@ -2362,6 +2363,7 @@ name = "platform-macos"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "dispatch2",
  "engine",
  "libc",
  "objc2",
@@ -2864,6 +2866,7 @@ name = "settings-window"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "platform-macos",
  "platform-windows",
  "protocol",
  "serde_json",

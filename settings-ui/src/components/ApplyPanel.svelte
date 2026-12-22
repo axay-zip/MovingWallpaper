@@ -211,7 +211,7 @@
     <fieldset class="options">
       <legend class="visually-hidden">How it plays</legend>
       {#if wallpaper.scene}
-        <SceneOptions scene={wallpaper.scene} id={wallpaper.id} onchange={(scene: Scene) => change({ scene })} />
+        <SceneOptions system={core.system} scene={wallpaper.scene} id={wallpaper.id} onchange={(scene: Scene) => change({ scene })} />
       {:else}
       <label>
         <span>Fit</span>

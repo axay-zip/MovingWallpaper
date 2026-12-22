@@ -299,8 +299,27 @@ impl Default for TaskbarState {
     }
 }
 
+/// Which system the app runs on: the window's words follow it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum System {
+    #[default]
+    Windows,
+    Mac,
+}
+
+impl System {
+    pub const HERE: System = if cfg!(target_os = "macos") {
+        System::Mac
+    } else {
+        System::Windows
+    };
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct State {
+    #[serde(default)]
+    pub system: System,
     pub settings: Settings,
     #[serde(default)]
     pub taskbar: TaskbarState,
@@ -701,6 +720,7 @@ mod tests {
         settings.library.push(wallpaper());
         settings.assigned.insert("d1".into(), 3);
         State {
+            system: System::Mac,
             settings,
             updated_from: Some("0.0.9".into()),
             taskbar: TaskbarState {

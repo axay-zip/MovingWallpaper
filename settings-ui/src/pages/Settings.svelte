@@ -7,11 +7,12 @@
   let { bridge, core, onstate }: { bridge: Bridge; core: State; onstate: (s: State) => void } = $props()
 
   const editor = new SettingsEditor(() => bridge, () => core, (state) => onstate(state))
-  const themes: [Theme, string][] = [
-    ['system', 'Same as Windows'],
+  const mac = $derived(core.system === 'mac')
+  const themes: [Theme, string][] = $derived([
+    ['system', mac ? 'Same as macOS' : 'Same as Windows'],
     ['light', 'Light'],
     ['dark', 'Dark'],
-  ]
+  ])
 </script>
 
 <div class="page-body">
@@ -32,7 +33,7 @@
       <input type="checkbox" checked={editor.s.start_with_computer} onchange={(e) => editor.set('start_with_computer', e.currentTarget.checked)} />
       <span>
         <span class="label">Start with the computer</span>
-        <span class="note">The wallpaper starts quietly when you sign in to Windows.</span>
+        <span class="note">The wallpaper starts quietly when you {mac ? 'log in to your Mac' : 'sign in to Windows'}.</span>
       </span>
     </label>
   </div>
@@ -41,7 +42,7 @@
     <label class="choice">
       <input type="checkbox" checked={editor.s.set_still} onchange={(e) => editor.set('set_still', e.currentTarget.checked)} />
       <span>
-        <span class="label">Set a still picture as the Windows background</span>
+        <span class="label">Set a still picture as the {mac ? 'desktop picture' : 'Windows background'}</span>
         <span class="note">
           A picture from the wallpaper shows whenever the video is not playing. Your own background comes back when
           you quit.
@@ -56,10 +57,15 @@
           onchange={(e) => editor.set('same_background_everywhere', e.currentTarget.checked)}
         />
         <span>
-          <span class="label">My virtual desktops all show the same background</span>
+          <span class="label">My {mac ? 'desktops (Spaces)' : 'virtual desktops'} all show the same background</span>
           <span class="note">
-            Lets the app use the still picture while you have more than one virtual desktop. A desktop given its own
-            picture in Task View may keep it.
+            {#if mac}
+              The app cannot see the pictures of your other desktops, so it sets the still picture only when you confirm
+              this. A desktop with its own picture may keep it.
+            {:else}
+              Lets the app use the still picture while you have more than one virtual desktop. A desktop given its own
+              picture in Task View may keep it.
+            {/if}
           </span>
         </span>
       </label>
@@ -76,8 +82,10 @@
     <p>Version {__APP_VERSION__}</p>
     <p class="note">
       The app never goes online, so it cannot tell you about new versions. They are at
-      <span class="address">github.com/axay-zip/MovingWallpaper/releases</span>. Running a newer installer updates the
-      app and keeps your settings.
+      <span class="address">github.com/axay-zip/MovingWallpaper/releases</span>. 
+      {mac
+        ? 'Replacing the app with a newer one keeps your settings.'
+        : 'Running a newer installer updates the app and keeps your settings.'}
     </p>
     <details>
       <summary>Open-source notices</summary>

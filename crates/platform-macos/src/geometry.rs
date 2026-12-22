@@ -33,6 +33,25 @@ pub fn to_appkit(a: Area, main_height: f64) -> Rect {
     }
 }
 
+/// Where a picture goes in the window of the display `area`, in the window's
+/// own points from its bottom left corner. With `span`, the picture covers
+/// all of that and the window shows its part.
+pub fn picture_in_window(area: Area, span: Option<Area>) -> Rect {
+    let whole = span.unwrap_or(area);
+    Rect {
+        x: f64::from(whole.left - area.left),
+        y: f64::from(area.bottom - whole.bottom),
+        width: f64::from(whole.right - whole.left),
+        height: f64::from(whole.bottom - whole.top),
+    }
+}
+
+/// A display's size in pixels, from its area in points.
+pub fn pixels(area: Area, scale: f32) -> (u32, u32) {
+    let side = |points: i32| (points.max(0) as f32 * scale.max(1.0)).round() as u32;
+    (side(area.right - area.left), side(area.bottom - area.top))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,5 +126,34 @@ mod tests {
         ] {
             assert_eq!(to_appkit(from_appkit(r, MAIN), MAIN), r);
         }
+    }
+
+    #[test]
+    fn a_picture_of_its_own_fills_the_window() {
+        let r = picture_in_window(area(-1920, 100, 0, 1180), None);
+        assert_eq!((r.x, r.y, r.width, r.height), (0.0, 0.0, 1920.0, 1080.0));
+    }
+
+    #[test]
+    fn a_spread_picture_shows_each_display_its_part() {
+        // A 1440 x 900 display, and right of it a taller one.
+        let (left, right) = (area(0, 0, 1440, 900), area(1440, -180, 3360, 900));
+        let whole = Some(area(0, -180, 3360, 900));
+        let r = picture_in_window(left, whole);
+        assert_eq!((r.x, r.y, r.width, r.height), (0.0, 0.0, 3360.0, 1080.0));
+        let r = picture_in_window(right, whole);
+        assert_eq!(
+            (r.x, r.y, r.width, r.height),
+            (-1440.0, 0.0, 3360.0, 1080.0)
+        );
+        // Whatever hangs below the window is below its bottom edge.
+        let r = picture_in_window(left, Some(area(0, 0, 1440, 1000)));
+        assert_eq!(r.y, -100.0);
+    }
+
+    #[test]
+    fn sizes_in_pixels_follow_the_scale() {
+        assert_eq!(pixels(area(0, 0, 1512, 982), 2.0), (3024, 1964));
+        assert_eq!(pixels(area(-1920, 0, 0, 1080), 1.0), (1920, 1080));
     }
 }

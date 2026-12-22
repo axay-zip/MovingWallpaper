@@ -35,7 +35,8 @@ pub struct Video {
     player: Retained<AVQueuePlayer>,
     /// Keeps the next round ready, so the loop has no gap. Works while kept.
     looper: Retained<AVPlayerLooper>,
-    layers: Vec<Retained<AVPlayerLayer>>,
+    /// By display.
+    layers: Vec<(String, Retained<AVPlayerLayer>)>,
     options: VideoOptions,
     held: bool,
     progress: Progress,
@@ -79,23 +80,36 @@ impl Video {
         video
     }
 
-    /// Draws on these from now on.
+    /// Draws on these from now on. A display that is left out keeps its layer,
+    /// so its picture is there at once when it comes back.
     pub fn set_surfaces(&mut self, surfaces: &[&Surface]) {
-        self.layers = surfaces
+        for surface in surfaces {
+            let known = self.layers.iter().find(|(d, _)| *d == surface.display);
+            let layer = match known {
+                Some((_, layer)) => layer.clone(),
+                None => {
+                    // SAFETY: the player outlives its layers in this struct.
+                    let layer = unsafe { AVPlayerLayer::playerLayerWithPlayer(Some(&self.player)) };
+                    set_gravity(&layer, self.options.fit);
+                    self.layers.push((surface.display.clone(), layer.clone()));
+                    layer
+                }
+            };
+            surface.set_layer(&layer);
+        }
+    }
+
+    /// Whether this display's layer has a picture, so its window can be shown.
+    pub fn is_ready_on(&self, display: &str) -> bool {
+        self.layers
             .iter()
-            .map(|surface| {
-                // SAFETY: the player outlives its layers in this struct.
-                let layer = unsafe { AVPlayerLayer::playerLayerWithPlayer(Some(&self.player)) };
-                set_gravity(&layer, self.options.fit);
-                surface.set_layer(&layer);
-                layer
-            })
-            .collect();
+            // SAFETY: only reads.
+            .any(|(d, layer)| d == display && unsafe { layer.isReadyForDisplay() })
     }
 
     pub fn set_options(&mut self, options: VideoOptions) {
         self.options = options;
-        for layer in &self.layers {
+        for (_, layer) in &self.layers {
             set_gravity(layer, options.fit);
         }
         self.apply_sound();
@@ -148,7 +162,7 @@ impl Video {
                 },
                 _ => Status::Unknown,
             };
-            let showing = self.layers.iter().any(|l| l.isReadyForDisplay());
+            let showing = self.layers.iter().any(|(_, l)| l.isReadyForDisplay());
             (status, showing)
         };
         self.progress.look(status, showing)
@@ -165,7 +179,7 @@ impl Drop for Video {
         unsafe {
             self.looper.disableLooping();
             self.player.removeAllItems();
-            for layer in &self.layers {
+            for (_, layer) in &self.layers {
                 layer.setPlayer(None);
             }
         }

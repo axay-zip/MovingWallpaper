@@ -13,6 +13,11 @@ license-checker-rseidelsohn).
 | Name | Version | Licence | Used for | Source |
 |---|---|---|---|---|
 | windows | 0.101.0 | MIT OR Apache-2.0 | Windows APIs | https://github.com/microsoft/windows-rs |
+| objc2 | 0.6.5 | MIT | macOS APIs | https://github.com/madsmtm/objc2 |
+| objc2 framework crates | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macOS APIs | https://github.com/madsmtm/objc2 |
+| block2 | 0.6.2 | MIT | macOS APIs | https://github.com/madsmtm/objc2 |
+| dispatch2 | 0.3.1 | Zlib OR Apache-2.0 OR MIT | macOS APIs | https://github.com/madsmtm/objc2 |
+| libc | 0.2.191 | MIT OR Apache-2.0 | macOS APIs | https://github.com/rust-lang/libc |
 | gif | 0.14.2 | MIT OR Apache-2.0 | Reading GIFs | https://github.com/image-rs/image-gif |
 | serde | 1.0.230 | MIT OR Apache-2.0 | Settings and messages | https://github.com/serde-rs/serde |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | Messages | https://github.com/serde-rs/json |

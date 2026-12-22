@@ -36,6 +36,7 @@ fn test_name() -> String {
 
 fn state_with(problems: usize) -> State {
     State {
+        system: Default::default(),
         settings: Settings::default(),
         displays: vec![],
         usage: Usage {

@@ -8,6 +8,8 @@ pub mod rules;
 pub mod watch;
 
 #[cfg(target_os = "macos")]
+pub mod app;
+#[cfg(target_os = "macos")]
 pub mod background;
 #[cfg(target_os = "macos")]
 pub mod desktop;
@@ -16,6 +18,8 @@ pub mod displays;
 #[cfg(target_os = "macos")]
 pub mod gif;
 #[cfg(target_os = "macos")]
+pub mod menu;
+#[cfg(target_os = "macos")]
 pub mod probe;
 #[cfg(target_os = "macos")]
 pub mod scene;
@@ -23,6 +27,10 @@ pub mod scene;
 pub mod startup;
 #[cfg(target_os = "macos")]
 pub mod still;
+#[cfg(target_os = "macos")]
+pub mod theme;
+#[cfg(target_os = "macos")]
+pub mod timer;
 #[cfg(target_os = "macos")]
 pub mod video;
 #[cfg(target_os = "macos")]

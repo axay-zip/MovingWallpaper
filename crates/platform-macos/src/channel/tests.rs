@@ -31,6 +31,7 @@ impl Place {
 
 fn state(problems: u64) -> State {
     State {
+        system: Default::default(),
         settings: Settings::default(),
         displays: vec![],
         usage: Usage {

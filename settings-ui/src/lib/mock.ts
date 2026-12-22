@@ -9,6 +9,7 @@ const MB = 1024 ** 2
 export function mockState(): State {
   const area = { left: 0, top: 0, right: 1920, bottom: 1080 }
   return {
+    system: 'windows',
     settings: {
       version: 1,
       theme: 'system',

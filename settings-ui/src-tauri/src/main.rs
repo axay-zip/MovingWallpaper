@@ -1,4 +1,4 @@
-//! The settings window. It starts on demand, talks to the core over its pipe,
+//! The settings window. It starts on demand, talks to the core over its channel,
 //! and ends fully when closed, so it costs nothing afterwards.
 //!
 //! The page gets exactly one command, `bridge`, which carries a request to the
@@ -6,6 +6,7 @@
 //! events, and `lost` says the core went away.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod system;
 mod window_size;
 
 use std::path::PathBuf;
@@ -14,8 +15,9 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use engine::settings::Theme;
-use platform_windows::pipe::{Client, ClientError, PushReceiver, connect, pipe_name};
+use protocol::link::{Client, ClientError, PushReceiver};
 use protocol::{Push, Reply, Request};
+use system::Core;
 use tauri::webview::PageLoadEvent;
 use tauri::window::Color;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -56,41 +58,12 @@ fn page_from(args: impl IntoIterator<Item = String>) -> String {
     "library".into()
 }
 
-/// Whether the window is dark: the person's choice, or Windows' app setting.
-fn is_dark(choice: Theme, windows_dark: bool) -> bool {
+/// Whether the window is dark: the person's choice, or the system's setting.
+fn is_dark(choice: Theme, system_dark: bool) -> bool {
     match choice {
         Theme::Dark => true,
         Theme::Light => false,
-        Theme::System => windows_dark,
-    }
-}
-
-/// Windows' app mode, light or dark.
-fn windows_is_dark() -> bool {
-    platform_windows::theme::apps_dark()
-}
-
-/// Windows' text size (Settings > Accessibility > Text size), 1 for 100%.
-fn text_scale() -> f64 {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-    use windows::core::w;
-    let mut value = 100u32;
-    let mut size = size_of::<u32>() as u32;
-    let read = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!(r"Software\Microsoft\Accessibility"),
-            w!("TextScaleFactor"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some((&mut value as *mut u32).cast()),
-            Some(&mut size),
-        )
-    };
-    if read.is_ok() && (100..=225).contains(&value) {
-        f64::from(value) / 100.0
-    } else {
-        1.0
+        Theme::System => system_dark,
     }
 }
 
@@ -124,8 +97,7 @@ fn boot_script(name: &str, dark: bool, page: &str, text_scale: f64) -> String {
 
 /// The connection to the core, made again when it was lost.
 struct Link {
-    pipe: Option<String>,
-    core: PathBuf,
+    core: Option<Core>,
     client: Mutex<Option<Client>>,
 }
 
@@ -134,7 +106,7 @@ impl Link {
     fn connected(&self, app: &AppHandle) -> Option<std::sync::MutexGuard<'_, Option<Client>>> {
         let mut client = self.client.lock().unwrap_or_else(|e| e.into_inner());
         if client.is_none() {
-            let (c, pushes) = connect(self.pipe.as_deref()?, CONNECT, &self.core).ok()?;
+            let (c, pushes) = self.core.as_ref()?.connect(CONNECT)?;
             forward_pushes(app.clone(), pushes);
             *client = Some(c);
         }
@@ -151,7 +123,7 @@ impl Link {
 fn take_state(app: &AppHandle, state: &protocol::State) {
     allow_files(app, state);
     if let Some(window) = app.get_webview_window("main") {
-        let dark = is_dark(state.settings.theme, windows_is_dark());
+        let dark = is_dark(state.settings.theme, system::is_dark());
         let theme = if dark {
             tauri::Theme::Dark
         } else {
@@ -256,8 +228,7 @@ fn main() {
         .and_then(|p| p.parent().map(PathBuf::from))
         .unwrap_or_default();
     let link = Link {
-        pipe: pipe_name(&identifier).ok(),
-        core: program_dir.join("core-app.exe"),
+        core: Core::find(&identifier, &program_dir),
         client: Mutex::new(None),
     };
 
@@ -295,7 +266,7 @@ fn main() {
                     _ => None,
                 })
                 .unwrap_or(Theme::System);
-            let dark = is_dark(theme, windows_is_dark());
+            let dark = is_dark(theme, system::is_dark());
             let (width, height) = window_size(app, &page);
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title(&name)
@@ -308,7 +279,7 @@ fn main() {
                 } else {
                     tauri::Theme::Light
                 }))
-                .initialization_script(boot_script(&name, dark, &page, text_scale()))
+                .initialization_script(boot_script(&name, dark, &page, system::text_scale()))
                 .visible(false)
                 .on_page_load(|window, load| {
                     if load.event() == PageLoadEvent::Finished {
@@ -340,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn the_choice_wins_over_windows() {
+    fn the_choice_wins_over_the_system() {
         assert!(is_dark(Theme::Dark, false));
         assert!(!is_dark(Theme::Light, true));
         assert!(is_dark(Theme::System, true));

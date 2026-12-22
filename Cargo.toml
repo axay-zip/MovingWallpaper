@@ -25,6 +25,7 @@ platform-macos = { path = "crates/platform-macos" }
 platform-windows = { path = "crates/platform-windows" }
 windows = { version = "=0.101.0" }
 block2 = "=0.6.2"
+dispatch2 = "=0.3.1"
 libc = "=0.2.191"
 objc2 = "=0.6.5"
 objc2-app-kit = "=0.3.2"

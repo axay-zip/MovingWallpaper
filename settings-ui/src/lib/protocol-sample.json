@@ -126,6 +126,7 @@
       "welcome_done": false
     },
     "still_note": "Your background is a slideshow.",
+    "system": "mac",
     "taskbar": {
       "build": 26300,
       "method": "explorer_part",
