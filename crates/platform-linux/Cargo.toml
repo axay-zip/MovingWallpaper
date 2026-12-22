@@ -10,12 +10,18 @@ publish.workspace = true
 engine.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+glow.workspace = true
 gstreamer.workspace = true
 gstreamer-app.workspace = true
 gstreamer-video.workspace = true
+khronos-egl.workspace = true
+libc.workspace = true
+pangocairo.workspace = true
 rustix.workspace = true
 tracing.workspace = true
+wayland-backend.workspace = true
 wayland-client.workspace = true
+wayland-egl.workspace = true
 wayland-protocols.workspace = true
 wayland-protocols-wlr.workspace = true
 

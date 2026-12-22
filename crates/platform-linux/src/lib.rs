@@ -4,11 +4,16 @@
 
 pub mod heads;
 pub mod place;
+pub mod region;
 
 #[cfg(target_os = "linux")]
 mod frames;
 #[cfg(target_os = "linux")]
 pub mod gif;
+#[cfg(target_os = "linux")]
+mod gl;
+#[cfg(target_os = "linux")]
+pub mod scene;
 #[cfg(target_os = "linux")]
 pub mod video;
 #[cfg(target_os = "linux")]

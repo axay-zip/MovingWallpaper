@@ -1,12 +1,13 @@
 //! The connection to the desktop, its displays, and one wallpaper surface on
 //! each.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::{AsFd, BorrowedFd};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,10 +16,14 @@ use engine::{Display, Fit};
 use rustix::fs::{MemfdFlags, memfd_create};
 use wayland_client::backend::WaylandError;
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_output, wl_region, wl_registry, wl_shm, wl_shm_pool,
-    wl_subcompositor, wl_subsurface, wl_surface,
+    wl_buffer, wl_compositor, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm,
+    wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_protocols::wp::cursor_shape::v1::client::{
+    wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+    wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+};
 use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1;
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
@@ -27,6 +32,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_surface_v1::{self, Anchor, ZwlrLayerSurfaceV1},
 };
 
+use crate::gl::{Gl, Window};
 use crate::heads::{self, Head};
 use crate::place::place;
 
@@ -95,6 +101,17 @@ pub struct Picture {
     pub span: Option<Area>,
 }
 
+/// Where the mouse is, in the desktop's units. Only known while it is over a
+/// wallpaper that listens, see [`Wayland::listen`].
+#[derive(Clone, Default)]
+pub struct Mouse(Rc<Cell<Option<(i32, i32)>>>);
+
+impl Mouse {
+    pub fn get(&self) -> Option<(i32, i32)> {
+        self.0.get()
+    }
+}
+
 /// Memory that the desktop reads pictures from.
 pub struct SharedMemory {
     file: File,
@@ -132,8 +149,13 @@ struct Panel {
     size: Option<(u32, u32)>,
     /// The desktop's newest request for a size, until it is answered.
     asked: Option<u32>,
+    /// OpenGL has a new size here that the next picture brings.
+    moved: bool,
     shown: Option<Picture>,
-    /// Where `shown` is spread, from this display's own corner.
+    /// Shown instead when OpenGL draws here.
+    window: Option<Window>,
+    listens: bool,
+    /// Where the picture is spread, from this display's own corner.
     span: Option<Area>,
 }
 
@@ -144,14 +166,24 @@ impl Panel {
         self.base_port.set_destination(size.0 as i32, size.1 as i32);
         self.base.attach(Some(&black.buffer), 0, 0);
         self.base.damage_buffer(0, 0, 1, 1);
-        if let Some(p) = &self.shown {
-            match place(p.fit, p.size, size, self.span) {
+        if self.moved {
+            // Its first picture is still to come.
+            self.base.commit();
+            return;
+        }
+        let window = self.window.as_ref().map(|w| (Fit::Fill, w.size));
+        let picture = self.shown.as_ref().map(|p| (p.fit, p.size));
+        if let Some((fit, pixels)) = window.or(picture) {
+            match place(fit, pixels, size, self.span) {
                 Some(at) => {
                     let [x, y, w, h] = at.source;
                     self.port.set_source(x, y, w, h);
                     self.port.set_destination(at.size.0, at.size.1);
                     self.sub.set_position(at.corner.0, at.corner.1);
-                    self.attach(p);
+                    match &self.shown {
+                        Some(p) if window.is_none() => self.attach(p),
+                        _ => self.picture.commit(),
+                    }
                 }
                 // Spread, and none of it lies here.
                 None => self.blank(),
@@ -179,6 +211,7 @@ impl Panel {
 
 impl Drop for Panel {
     fn drop(&mut self) {
+        self.window = None;
         self.port.destroy();
         self.sub.destroy();
         self.picture.destroy();
@@ -203,6 +236,13 @@ struct State {
     outputs: BTreeMap<u32, Output>,
     panels: BTreeMap<u32, Panel>,
     displays_changed: bool,
+    seat: Option<wl_seat::WlSeat>,
+    pointer: Option<wl_pointer::WlPointer>,
+    /// Without it, the mouse could keep a wrong look over the wallpaper.
+    shapes: Option<WpCursorShapeManagerV1>,
+    /// The display whose wallpaper the mouse is over.
+    over: Option<u32>,
+    mouse: Mouse,
 }
 
 impl State {
@@ -236,6 +276,8 @@ pub struct Wayland {
     connection: Connection,
     queue: EventQueue<State>,
     state: State,
+    /// Kept only while a scene uses it: it takes a lot of memory.
+    gl: Weak<Gl>,
 }
 
 impl Wayland {
@@ -261,6 +303,7 @@ impl Wayland {
             connection,
             queue,
             state,
+            gl: Weak::new(),
         };
         wayland.state.black = Some(wayland.colour([0, 0, 0])?);
         // The displays answer to requests made while reading the first reply.
@@ -282,7 +325,8 @@ impl Wayland {
     }
 
     /// Handles what the desktop has sent, without waiting, and sends what is
-    /// due. True when the displays have changed.
+    /// due. To be the last call before waiting for [`Wayland::fd`]: drawing a
+    /// scene can take in messages that are handled only here. True when the displays have changed.
     pub fn read(&mut self) -> Result<bool, Problem> {
         self.queue.dispatch_pending(&mut self.state).map_err(lost)?;
         if let Some(guard) = self.connection.prepare_read() {
@@ -356,26 +400,19 @@ impl Wayland {
     /// Shows a picture on a display, black where it does not reach. False if
     /// there is no such display.
     pub fn show(&mut self, display: &str, picture: Picture) -> Result<bool, Problem> {
-        let Some(number) = self.state.number(display) else {
+        let Some((number, span)) = self.ready(display, picture.span) else {
             return Ok(false);
         };
-        let (left, top) = self.state.outputs[&number].head.position;
-        let span = picture.span.map(|s| Area {
-            left: s.left - left,
-            top: s.top - top,
-            right: s.right - left,
-            bottom: s.bottom - top,
-        });
-        if !self.state.panels.contains_key(&number) {
-            let panel = self.panel(number);
-            self.state.panels.insert(number, panel);
-        }
         let panel = self.state.panels.get_mut(&number).expect("just made");
+        // Goes at the end, when the new picture is up.
+        let old = panel.window.take();
+        panel.moved = false;
         let same_place = panel
             .shown
             .as_ref()
             .is_some_and(|old| old.size == picture.size && old.fit == picture.fit)
-            && panel.span == span;
+            && panel.span == span
+            && old.is_none();
         panel.span = span;
         panel.shown = Some(picture);
         if same_place && panel.size.is_some() {
@@ -385,8 +422,106 @@ impl Wayland {
         } else if let Some(black) = self.state.black.clone() {
             panel.lay_out(&black);
         }
+        drop(old);
         self.flush()?;
         Ok(true)
+    }
+
+    /// Makes sure a display has a panel, and moves `span` to its own corner.
+    fn ready(&mut self, display: &str, span: Option<Area>) -> Option<(u32, Option<Area>)> {
+        let number = self.state.number(display)?;
+        let (left, top) = self.state.outputs[&number].head.position;
+        if !self.state.panels.contains_key(&number) {
+            let panel = self.panel(number);
+            self.state.panels.insert(number, panel);
+        }
+        let span = span.map(|s| Area {
+            left: s.left - left,
+            top: s.top - top,
+            right: s.right - left,
+            bottom: s.bottom - top,
+        });
+        Some((number, span))
+    }
+
+    /// OpenGL for this desktop, shared by all who hold it.
+    pub(crate) fn gl(&mut self) -> Result<Rc<Gl>, String> {
+        if let Some(gl) = self.gl.upgrade() {
+            return Ok(gl);
+        }
+        let gl = Rc::new(Gl::new(Some(&self.connection))?);
+        self.gl = Rc::downgrade(&gl);
+        Ok(gl)
+    }
+
+    /// Where OpenGL draws pictures of this size for a display. `None` if there
+    /// is no such display. [`Wayland::drawn`] then shows what was drawn.
+    pub(crate) fn window(
+        &mut self,
+        display: &str,
+        size: (u32, u32),
+        span: Option<Area>,
+    ) -> Result<Option<&Window>, String> {
+        let Some((number, span)) = self.ready(display, span) else {
+            return Ok(None);
+        };
+        let gl = self.gl()?;
+        let panel = self.state.panels.get_mut(&number).expect("just made");
+        if panel.window.as_ref().is_none_or(|w| w.size != size) || panel.span != span {
+            // The old one first: a surface can have only one.
+            panel.window = None;
+            panel.window = Some(Window::new(gl, &panel.picture, size)?);
+            panel.span = span;
+            panel.moved = true;
+            // The part of the picture before may not lie within this one, which
+            // would end the connection.
+            panel.port.set_source(-1.0, -1.0, -1.0, -1.0);
+            panel.port.set_destination(-1, -1);
+        }
+        Ok(panel.window.as_ref())
+    }
+
+    pub(crate) fn drawn(&mut self, display: &str) -> Result<(), Problem> {
+        let number = self.state.number(display);
+        let panel = number.and_then(|n| self.state.panels.get_mut(&n));
+        if let (Some(panel), Some(black)) = (panel, &self.state.black)
+            && panel.size.is_some()
+        {
+            if std::mem::take(&mut panel.moved) {
+                panel.shown = None;
+                panel.lay_out(black);
+            } else {
+                panel.base.commit();
+            }
+        }
+        self.flush()
+    }
+
+    pub fn mouse(&self) -> Mouse {
+        self.state.mouse.clone()
+    }
+
+    /// Whether the wallpaper of a display takes the mouse, to know where it is.
+    /// Otherwise clicks go to whatever lies behind it.
+    pub fn listen(&mut self, display: &str, listens: bool) -> Result<(), Problem> {
+        let able = self.state.shapes.is_some();
+        let number = self.state.number(display);
+        if let Some(panel) = number.and_then(|n| self.state.panels.get_mut(&n))
+            && panel.listens != (listens && able)
+        {
+            panel.listens = listens && able;
+            let compositor = self.state.compositor.as_ref();
+            let region = compositor
+                .expect("checked when connecting")
+                .create_region(&self.queue.handle(), ());
+            if panel.listens {
+                region.add(0, 0, i32::MAX, i32::MAX);
+            }
+            panel.base.set_input_region(Some(&region));
+            region.destroy();
+            panel.base.commit();
+        }
+        self.flush()
     }
 
     /// Takes the wallpaper off a display, so the desktop's own background
@@ -437,6 +572,9 @@ impl Wayland {
             sub,
             size: None,
             asked: None,
+            moved: false,
+            window: None,
+            listens: false,
             shown: None,
             span: None,
         }
@@ -465,6 +603,12 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 "wl_shm" => s.shm = Some(registry.bind(name, 1, q, ())),
                 "wp_single_pixel_buffer_manager_v1" => {
                     s.plain = Some(registry.bind(name, 1, q, ()));
+                }
+                "wl_seat" if s.seat.is_none() => {
+                    s.seat = Some(registry.bind(name, 1, q, ()));
+                }
+                "wp_cursor_shape_manager_v1" => {
+                    s.shapes = Some(registry.bind(name, 1, q, ()));
                 }
                 "wp_viewporter" => s.viewporter = Some(registry.bind(name, 1, q, ())),
                 "zwlr_layer_shell_v1" => {
@@ -579,6 +723,77 @@ impl Dispatch<zxdg_output_v1::ZxdgOutputV1, u32> for State {
     }
 }
 
+impl Dispatch<wl_seat::WlSeat, ()> for State {
+    fn event(
+        s: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        q: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(has),
+        } = event
+        {
+            let mouse = has.contains(wl_seat::Capability::Pointer);
+            if mouse && s.pointer.is_none() {
+                s.pointer = Some(seat.get_pointer(q, ()));
+            } else if !mouse {
+                s.pointer = None;
+                s.over = None;
+                s.mouse.0.set(None);
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for State {
+    fn event(
+        s: &mut Self,
+        pointer: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        q: &QueueHandle<Self>,
+    ) {
+        let (x, y) = match event {
+            wl_pointer::Event::Enter {
+                serial,
+                surface,
+                surface_x,
+                surface_y,
+            } => {
+                let mut panels = s.panels.iter();
+                s.over = panels.find(|(_, p)| p.base == surface).map(|(n, _)| *n);
+                if let Some(shapes) = &s.shapes {
+                    let device = shapes.get_pointer(pointer, q, ());
+                    device.set_shape(serial, Shape::Default);
+                    device.destroy();
+                }
+                (surface_x, surface_y)
+            }
+            wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => (surface_x, surface_y),
+            wl_pointer::Event::Leave { .. } => {
+                s.over = None;
+                s.mouse.0.set(None);
+                return;
+            }
+            _ => return,
+        };
+        let output = s.over.and_then(|number| s.outputs.get(&number));
+        let at = output.map(|o| {
+            let (left, top) = o.head.position;
+            (left + x.floor() as i32, top + y.floor() as i32)
+        });
+        s.mouse.0.set(at);
+    }
+}
+
 impl Dispatch<wl_buffer::WlBuffer, Busy> for State {
     fn event(
         _: &mut Self,
@@ -630,6 +845,8 @@ delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(State: ignore wl_subcompositor::WlSubcompositor);
 delegate_noop!(State: ignore wl_subsurface::WlSubsurface);
 delegate_noop!(State: ignore wl_surface::WlSurface);
+delegate_noop!(State: ignore WpCursorShapeDeviceV1);
+delegate_noop!(State: ignore WpCursorShapeManagerV1);
 delegate_noop!(State: ignore WpSinglePixelBufferManagerV1);
 delegate_noop!(State: ignore wp_viewport::WpViewport);
 delegate_noop!(State: ignore wp_viewporter::WpViewporter);
