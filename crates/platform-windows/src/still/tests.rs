@@ -146,14 +146,6 @@ fn a_large_video_is_made_smaller() {
 }
 
 #[test]
-fn only_large_pictures_are_made_smaller() {
-    assert_eq!(limited((3840, 2160), MAX_SIDE), (3840, 2160));
-    assert_eq!(limited((64, 32), MAX_SIDE), (64, 32));
-    assert_eq!(limited((2160, 7680), MAX_SIDE), (1080, 3840));
-    assert_eq!(limited((16_384, 2), MAX_SIDE), (3840, 1));
-}
-
-#[test]
 fn a_thumbnail_is_small_and_keeps_the_shape() {
     let setup = Setup::new();
     let path = setup.video(&Clip::h264((1280, 720), 10));

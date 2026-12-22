@@ -4,7 +4,6 @@
 //! reports this process only. A trial opens the file on a device of its own,
 //! decodes a few frames and takes the difference, so its cost is real.
 
-use std::fs::File;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::mpsc;
@@ -140,7 +139,7 @@ pub fn describe(path: &Path) -> Result<Media, String> {
         .map_err(|_| crate::source::FILE_MISSING.to_string())?
         .len();
     if is_gif(path) {
-        return describe_gif(path, file_bytes);
+        return engine::gif::describe(path);
     }
     describe_video(path, file_bytes).map_err(|f| f.text)
 }
@@ -193,31 +192,6 @@ fn is_ten_bit(codec: &str, profile: Option<u32>) -> bool {
         ("vp9", Some(p)) => p >= 2,
         _ => false,
     }
-}
-
-fn describe_gif(path: &Path, file_bytes: u64) -> Result<Media, String> {
-    const DAMAGED: &str = "This GIF is damaged";
-    let file = File::open(path).map_err(|_| crate::source::FILE_MISSING.to_string())?;
-    let mut options = ::gif::DecodeOptions::new();
-    options.set_color_output(::gif::ColorOutput::Indexed);
-    let mut decoder = options.read_info(file).map_err(|_| DAMAGED.to_string())?;
-    let (width, height) = (u32::from(decoder.width()), u32::from(decoder.height()));
-    // The first frame's delay, in hundredths of a second. Browsers show a
-    // delay of 0 or 1 as 10.
-    let delay = match decoder.next_frame_info() {
-        Ok(Some(frame)) => frame.delay,
-        _ => return Err("This GIF has no pictures".into()),
-    };
-    let delay = if delay <= 1 { 10 } else { delay };
-    Ok(Media {
-        width,
-        height,
-        fps: 100.0 / f32::from(delay),
-        codec: "gif".into(),
-        ten_bit: false,
-        file_bytes,
-        kind: "gif".into(),
-    })
 }
 
 /// Opens the file on a device of its own, decodes a few frames and measures

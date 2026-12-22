@@ -11,6 +11,7 @@ engine.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2.workspace = true
+libc.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-av-foundation.workspace = true
@@ -21,6 +22,11 @@ objc2-foundation.workspace = true
 objc2-io-kit.workspace = true
 objc2-metal.workspace = true
 objc2-quartz-core.workspace = true
+objc2-service-management.workspace = true
+protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

@@ -42,6 +42,19 @@ fn uuid(number: u32) -> Option<String> {
     CFUUID::new_string(None, Some(&uuid)).map(|text| text.to_string())
 }
 
+/// The display's id as the app keeps it, if the screen is one.
+fn id(screen: &NSScreen) -> Option<String> {
+    let number = number(screen)?;
+    Some(uuid(number).unwrap_or_else(|| format!("display-{number}")))
+}
+
+/// Every screen with its display's id.
+pub fn screens(mtm: MainThreadMarker) -> Vec<(String, Retained<NSScreen>)> {
+    let screens = NSScreen::screens(mtm).to_vec();
+    let named = screens.into_iter().filter_map(|s| Some((id(&s)?, s)));
+    named.collect()
+}
+
 /// Every display, the main one (with the menu bar) first. Areas are in
 /// points from the main display's top left corner; `scale` turns them into
 /// pixels.
@@ -55,9 +68,8 @@ pub fn displays(mtm: MainThreadMarker) -> Vec<Display> {
         .iter()
         .enumerate()
         .filter_map(|(i, screen)| {
-            let number = number(screen)?;
             Some(Display {
-                id: uuid(number).unwrap_or_else(|| format!("display-{number}")),
+                id: id(screen)?,
                 name: screen.localizedName().to_string(),
                 area: from_appkit(rect(screen.frame()), main_height),
                 work_area: from_appkit(rect(screen.visibleFrame()), main_height),

@@ -20,13 +20,14 @@ pub fn reduced_motion() -> bool {
 
 pub struct RealWorld {
     started: Instant,
-    mtm: MainThreadMarker,
+    /// `None` for a picture made on another thread, which needs no mouse.
+    mtm: Option<MainThreadMarker>,
     /// The height of the main display, which can change while a scene plays.
     main_height: Cell<f64>,
 }
 
 impl RealWorld {
-    pub fn new(mtm: MainThreadMarker) -> RealWorld {
+    pub fn new(mtm: Option<MainThreadMarker>) -> RealWorld {
         RealWorld {
             started: Instant::now(),
             mtm,
@@ -83,7 +84,8 @@ impl World for RealWorld {
     }
 
     fn cursor(&self) -> (i32, i32) {
-        if let Some(main) = NSScreen::screens(self.mtm).firstObject() {
+        let main = self.mtm.and_then(|m| NSScreen::screens(m).firstObject());
+        if let Some(main) = main {
             self.main_height.set(main.frame().size.height);
         }
         let at = NSEvent::mouseLocation();

@@ -1,6 +1,9 @@
 //! Playback decisions that need no Mac.
 
+use std::path::Path;
+
 use engine::Fit;
+use engine::background::StillError;
 
 /// How a video fills its layer, in AVFoundation's terms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +104,49 @@ pub fn sentence(code: isize) -> &'static str {
     }
 }
 
+/// Why a background cannot be put back exactly, if so. A folder is a set of
+/// pictures that take turns.
+///
+/// VERIFY on a Mac: what the system names while one of its own moving
+/// backgrounds is up. Anything that is not a plain picture is left alone.
+pub fn refusal(picture: Option<&Path>, is_folder: bool) -> Option<StillError> {
+    let Some(picture) = picture else {
+        return Some(StillError::Changing);
+    };
+    if is_folder {
+        return Some(StillError::Slideshow);
+    }
+    let own_choice = picture
+        .file_stem()
+        .is_some_and(|name| name.eq_ignore_ascii_case("DefaultDesktop"));
+    let kind = picture.extension().map(|e| e.to_ascii_lowercase());
+    let plain = [
+        "jpg", "jpeg", "png", "heic", "heif", "tif", "tiff", "bmp", "gif", "webp",
+    ];
+    let plain = kind.is_some_and(|kind| plain.iter().any(|p| kind == *p));
+    (own_choice || !plain).then_some(StillError::Changing)
+}
+
+/// The codec's name in the app, from the four letters in the file.
+pub fn codec_name(four: u32) -> &'static str {
+    match &four.to_be_bytes() {
+        b"avc1" | b"avc3" => "h264",
+        b"hvc1" | b"hev1" | b"dvh1" | b"dvhe" => "hevc",
+        b"vp09" => "vp9",
+        b"av01" => "av1",
+        b"mp2v" => "mpeg2",
+        _ => "other",
+    }
+}
+
+/// Share of all processor cores, in percent. Both times in seconds.
+pub fn processor_share(used: f64, wall: f64, cores: usize) -> f32 {
+    if wall <= 0.0 || used <= 0.0 {
+        return 0.0;
+    }
+    (used / (wall * cores.max(1) as f64) * 100.0) as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,5 +214,38 @@ mod tests {
         // After a long stop, the next one comes at once and the rest at the
         // usual pace, instead of all of them in a rush.
         assert_eq!(next_due(10.0, 1_000_000, 1.0, 60.0), 60.0);
+    }
+
+    #[test]
+    fn only_plain_pictures_get_covered() {
+        let judge = |p: &str, folder| refusal(Some(Path::new(p)), folder);
+        assert_eq!(judge("/Users/me/Pictures/own.JPG", false), None);
+        assert_eq!(judge("/Users/me/Pictures/own.heic", false), None);
+        assert_eq!(
+            judge("/Users/me/Pictures", true),
+            Some(StillError::Slideshow)
+        );
+        let system = "/System/Library/CoreServices/DefaultDesktop.heic";
+        assert_eq!(judge(system, false), Some(StillError::Changing));
+        for moving in ["/a/Sonoma.madesktop", "/a/Hills.mov", "/a/none"] {
+            assert_eq!(judge(moving, false), Some(StillError::Changing), "{moving}");
+        }
+        assert_eq!(refusal(None, false), Some(StillError::Changing));
+    }
+
+    #[test]
+    fn codecs_have_the_names_used_everywhere() {
+        let name = |four: &[u8; 4]| codec_name(u32::from_be_bytes(*four));
+        assert_eq!(name(b"avc1"), "h264");
+        assert_eq!(name(b"hvc1"), "hevc");
+        assert_eq!(name(b"av01"), "av1");
+        assert_eq!(name(b"abcd"), "other");
+    }
+
+    #[test]
+    fn processor_share_is_over_all_cores() {
+        assert_eq!(processor_share(1.0, 2.0, 5), 10.0);
+        assert_eq!(processor_share(1.0, 0.0, 5), 0.0);
+        assert_eq!(processor_share(-1.0, 1.0, 0), 0.0);
     }
 }

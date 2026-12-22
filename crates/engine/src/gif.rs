@@ -6,6 +6,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
+use crate::Media;
 use ::gif::{ColorOutput, DecodeOptions, Decoder, DecodingError, DisposalMethod, MemoryLimit};
 
 /// A GIF is a slideshow of small pictures, so this is far above any real one:
@@ -82,6 +83,32 @@ pub fn is_gif(path: &Path) -> bool {
     };
     let mut start = [0; 6];
     file.read_exact(&mut start).is_ok() && is_signature(&start)
+}
+
+/// What a GIF is: its size, and its speed from the first picture's delay.
+pub fn describe(path: &Path) -> std::result::Result<Media, String> {
+    const DAMAGED: &str = "This GIF is damaged";
+    let file = File::open(path).map_err(|e| file_problem(&e).text)?;
+    let file_bytes = file.metadata().map_err(|e| file_problem(&e).text)?.len();
+    let mut options = DecodeOptions::new();
+    options.set_color_output(ColorOutput::Indexed);
+    let mut decoder = options.read_info(file).map_err(|_| DAMAGED.to_string())?;
+    let (width, height) = (u32::from(decoder.width()), u32::from(decoder.height()));
+    // In hundredths of a second. Browsers show a delay of 0 or 1 as 10.
+    let delay = match decoder.next_frame_info() {
+        Ok(Some(frame)) => frame.delay,
+        _ => return Err(NO_PICTURES.into()),
+    };
+    let delay = if delay <= 1 { 10 } else { delay };
+    Ok(Media {
+        width,
+        height,
+        fps: 100.0 / f32::from(delay),
+        codec: "gif".into(),
+        ten_bit: false,
+        file_bytes,
+        kind: "gif".into(),
+    })
 }
 
 fn is_signature(start: &[u8]) -> bool {

@@ -22,7 +22,7 @@ fn lower(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
-/// Windows does not care about upper and lower case.
+/// Neither Windows nor a Mac, as it is set up, cares about upper and lower case.
 pub fn same(a: Option<&Path>, b: Option<&Path>) -> bool {
     a.map(lower) == b.map(lower)
 }

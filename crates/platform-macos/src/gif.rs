@@ -27,7 +27,7 @@ use crate::desktop::Surface;
 use crate::rules::{Gravity, VideoEvent, gravity, next_due};
 
 /// A picture of its own, so the reader can go on with its memory.
-fn image(size: (u32, u32), bgra: &[u8]) -> Option<CFRetained<CGImage>> {
+pub(crate) fn image(size: (u32, u32), bgra: &[u8]) -> Option<CFRetained<CGImage>> {
     let (width, height) = (size.0 as usize, size.1 as usize);
     let provider = CGDataProvider::with_cf_data(Some(&CFData::from_bytes(bgra)))?;
     // SAFETY: a name that CoreGraphics defines for as long as it is loaded.

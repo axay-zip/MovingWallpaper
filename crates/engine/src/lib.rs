@@ -1,5 +1,6 @@
 //! Pure logic for the wallpaper app. No operating system calls beyond std file access.
 
+pub mod background;
 pub mod display;
 pub mod estimate;
 pub mod explorer;
@@ -12,6 +13,7 @@ pub mod pause;
 pub mod scene;
 pub mod settings;
 pub mod sound;
+pub mod still;
 pub mod taskbar;
 
 pub use display::{Changes, Display, plan_changes};

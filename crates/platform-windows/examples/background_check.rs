@@ -630,6 +630,8 @@ fn sentence(e: &StillError) -> String {
         StillError::VirtualDesktops => {
             "The virtual desktops have different backgrounds, or Windows does not tell".into()
         }
+        // Only a Mac says so.
+        StillError::Changing => e.sentence(),
         StillError::System(text) => text.clone(),
     }
 }

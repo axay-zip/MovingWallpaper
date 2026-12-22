@@ -6,6 +6,7 @@ use std::path::Path;
 
 use engine::Fit;
 use engine::pause::Area;
+use engine::still::{SEARCH_TIME, brightness, limited, pick_still};
 use windows::Win32::Foundation::{E_FAIL, GENERIC_WRITE};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
@@ -13,7 +14,6 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::core::{Error, HSTRING};
 
-use crate::background::pick_still;
 use crate::render::{Placement, Scaler, create_device, texture_size};
 use crate::session::open_file;
 use crate::source::{Failure, Frame, NO_PICTURES, Result};
@@ -21,8 +21,6 @@ use crate::video::MediaRuntime;
 
 /// The longer side of the picture, at most.
 const MAX_SIDE: u32 = 3840;
-/// How far to look for a picture that is not black. In 100-nanosecond units.
-const SEARCH_TIME: i64 = 100_000_000;
 const SEARCH_FRAMES: usize = 300;
 /// Enough to judge the brightness.
 const SMALL: (u32, u32) = (128, 72);
@@ -118,7 +116,7 @@ fn find_picture(media: &Path, device: &ID3D11Device, max_side: u32) -> Result<Pi
             if frame.time.saturating_sub(start) >= SEARCH_TIME {
                 return Ok(None);
             }
-            let brightness = brightness(&draw(device, &mut small, &frame, SMALL)?);
+            let brightness = brightness(&draw(device, &mut small, &frame, SMALL)?.pixels);
             if first.is_none() {
                 let picture = draw(
                     device,
@@ -150,32 +148,6 @@ fn find_picture(media: &Path, device: &ID3D11Device, max_side: u32) -> Result<Pi
         (_, Some((_, picture))) => Ok(picture),
         (_, None) => Err(failure.unwrap_or_else(|| Failure::new(NO_PICTURES))),
     }
-}
-
-/// The size of the still: that of the upright picture, if it is not too large.
-fn limited(size: (u32, u32), max_side: u32) -> (u32, u32) {
-    let longer = size.0.max(size.1);
-    if longer <= max_side {
-        return size;
-    }
-    let side = |side: u32| {
-        let scaled = u64::from(side) * u64::from(max_side) + u64::from(longer / 2);
-        ((scaled / u64::from(longer)) as u32).max(1)
-    };
-    (side(size.0), side(size.1))
-}
-
-/// Mean brightness of a picture, from 0 to 1.
-fn brightness(picture: &Picture) -> f32 {
-    let (pixels, _) = picture.pixels.as_chunks::<4>();
-    let sum: u64 = pixels
-        .iter()
-        .map(|[blue, green, red, _]| {
-            // The weights of BT.709, in ten-thousandths.
-            u64::from(*red) * 2126 + u64::from(*green) * 7152 + u64::from(*blue) * 722
-        })
-        .sum();
-    sum as f32 / (pixels.len().max(1) as f32 * 255.0 * 10_000.0)
 }
 
 /// Draws upright pictures of one size into memory that can be read.

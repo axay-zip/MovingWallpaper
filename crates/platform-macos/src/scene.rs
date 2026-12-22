@@ -39,6 +39,15 @@ struct Inner {
     tell: Box<dyn Fn(VideoEvent)>,
 }
 
+/// The scene as it looks now, as plain pixels of `setup.size`, blue first.
+/// Works on any thread.
+pub(crate) fn pixels(setup: SceneSetup) -> Result<Vec<u8>, String> {
+    let mut show = Show::new(setup, RealWorld::new(None));
+    show.seek(show.time_now());
+    let back = show.next_picture().back.unwrap_or_default();
+    Painter::new()?.pixels(show.size(), &back, show.front())
+}
+
 /// One scene on any number of displays. Dropping it frees its memory.
 pub struct ScenePlayer {
     inner: Rc<Inner>,
@@ -122,7 +131,7 @@ impl ScenePlayer {
         let player = ScenePlayer {
             inner: Rc::new(Inner {
                 playing: RefCell::new(Playing {
-                    show: Show::new(setup, RealWorld::new(mtm)),
+                    show: Show::new(setup, RealWorld::new(Some(mtm))),
                     painter: Painter::new()?,
                     layers: Vec::new(),
                     waiting: None,
