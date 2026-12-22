@@ -2,117 +2,13 @@
 //! `cargo test -p platform-linux -- --ignored`
 #![cfg(target_os = "linux")]
 
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
+mod common;
+
 use std::time::{Duration, Instant};
 
+use common::{BLACK, BLUE, GREEN, RED, Sway};
 use engine::{Display, Fit};
 use platform_linux::wayland::{Picture, Wayland};
-
-const RED: [u8; 3] = [200, 0, 0];
-const GREEN: [u8; 3] = [0, 200, 0];
-const BLUE: [u8; 3] = [0, 0, 200];
-const BLACK: [u8; 3] = [0, 0, 0];
-
-/// Sway with two displays and its own blue background.
-struct Sway {
-    process: Child,
-    folder: tempfile::TempDir,
-}
-
-impl Sway {
-    fn start() -> Sway {
-        let folder = tempfile::tempdir().unwrap();
-        let config = folder.path().join("config");
-        let text = "output HEADLESS-1 resolution 800x600 position 0 0\n\
-                    output HEADLESS-2 resolution 640x480 position 800 0\n\
-                    output * bg #0000c8 solid_color\n";
-        std::fs::write(&config, text).unwrap();
-        let log = std::fs::File::create(folder.path().join("log")).unwrap();
-        let process = Command::new("sway")
-            .arg("-c")
-            .arg(&config)
-            .env_remove("WAYLAND_DISPLAY")
-            .env_remove("DISPLAY")
-            .env("XDG_RUNTIME_DIR", folder.path())
-            .env("WLR_BACKENDS", "headless")
-            .env("WLR_HEADLESS_OUTPUTS", "2")
-            .env("WLR_LIBINPUT_NO_DEVICES", "1")
-            .env("WLR_RENDERER", "pixman")
-            .stdout(Stdio::null())
-            .stderr(log)
-            .spawn()
-            .expect("sway is not installed");
-        let sway = Sway { process, folder };
-        // Its own background shows once it is fully up.
-        sway.until("HEADLESS-2", (5, 5), BLUE, None);
-        sway
-    }
-
-    fn path(&self) -> &Path {
-        self.folder.path()
-    }
-
-    fn tell(&self, command: &str) {
-        let files = std::fs::read_dir(self.path()).unwrap();
-        let mut names = files.map(|f| f.unwrap().path());
-        let socket = names
-            .find(|p| p.to_string_lossy().contains("sway-ipc"))
-            .unwrap();
-        let mut c = Command::new("swaymsg");
-        let done = c.arg("-s").arg(socket).arg(command).output().unwrap();
-        assert!(done.status.success(), "{command}: {done:?}");
-    }
-
-    /// The colour of one pixel of a display, if it can be photographed.
-    fn pixel(&self, output: &str, at: (usize, usize)) -> Option<[u8; 3]> {
-        let done = Command::new("grim")
-            .args(["-t", "ppm", "-o", output, "-"])
-            .env("XDG_RUNTIME_DIR", self.path())
-            .env("WAYLAND_DISPLAY", "wayland-1")
-            .output()
-            .expect("grim is not installed");
-        let data = done.stdout;
-        // "P6", width and height, 255, each on a line, then the pixels.
-        let ends: Vec<usize> = (0..data.len().min(40))
-            .filter(|i| data[*i] == b'\n')
-            .collect();
-        let head = std::str::from_utf8(data.get(..*ends.get(2)?)?).ok()?;
-        let mut words = head.split_ascii_whitespace().skip(1);
-        let (w, h): (usize, usize) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
-        // Counted from the far corner when it lies outside.
-        let (x, y) = (at.0.min(w - 1), at.1.min(h - 1));
-        let from = ends[2] + 1 + (y * w + x) * 3;
-        data.get(from..from + 3)?.try_into().ok()
-    }
-
-    /// Waits up to five seconds for a pixel to get a colour.
-    #[track_caller]
-    fn until(&self, output: &str, at: (usize, usize), want: [u8; 3], mut w: Option<&mut Wayland>) {
-        let start = Instant::now();
-        loop {
-            if let Some(w) = w.as_deref_mut() {
-                w.settle().unwrap();
-            }
-            let got = self.pixel(output, at);
-            // Scaling rounds; a gap would differ by far more.
-            let near = |g: [u8; 3]| (0..3).all(|i| g[i].abs_diff(want[i]) <= 8);
-            if got.is_some_and(near) {
-                return;
-            }
-            let waited = start.elapsed() > Duration::from_secs(5);
-            assert!(!waited, "{output} at {at:?}: {got:?}, not {want:?}");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
-}
-
-impl Drop for Sway {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-    }
-}
 
 /// As large as a real frame: Sway without a graphics card fades the edges of
 /// anything it enlarges much.
@@ -122,6 +18,7 @@ fn plain(w: &Wayland, [r, g, b]: [u8; 3], size: (u32, u32), fit: Fit) -> Picture
         buffer: w.pixels(size, &pixels).unwrap(),
         size,
         fit,
+        span: None,
     }
 }
 
@@ -185,6 +82,7 @@ fn wallpapers_on_a_real_desktop() {
         buffer: w.colour(GREEN).unwrap(),
         size: (1, 1),
         fit: Fit::Fill,
+        span: None,
     };
     w.show(&one, dot).unwrap();
     sway.until(first, (0, 0), GREEN, Some(&mut w));
@@ -206,7 +104,10 @@ fn wallpapers_on_a_real_desktop() {
     );
     sway.tell("output HEADLESS-1 scale 1");
 
-    // Turned on its side.
+    // Turned on its side. The picture has the new shape: without a graphics
+    // card, Sway 1.9 crops along the wrong side of a turned display.
+    let tall = plain(&w, RED, (600, 800), Fit::Fill);
+    w.show(&one, tall).unwrap();
     sway.tell("output HEADLESS-1 transform 90");
     std::thread::sleep(Duration::from_millis(300));
     for at in [(0, 0), far] {

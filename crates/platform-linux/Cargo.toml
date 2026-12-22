@@ -10,10 +10,18 @@ publish.workspace = true
 engine.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-tempfile.workspace = true
+gstreamer.workspace = true
+gstreamer-app.workspace = true
+gstreamer-video.workspace = true
+rustix.workspace = true
+tracing.workspace = true
 wayland-client.workspace = true
 wayland-protocols.workspace = true
 wayland-protocols-wlr.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gif.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

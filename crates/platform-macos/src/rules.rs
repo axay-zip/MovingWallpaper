@@ -21,13 +21,6 @@ pub fn gravity(fit: Fit) -> Gravity {
     }
 }
 
-/// When the picture after this one is due, in seconds on the same clock as
-/// `due` and `now`. `length` is in 100-nanosecond units.
-pub fn next_due(due: f64, length: i64, speed: f32, now: f64) -> f64 {
-    let length = length as f64 / 10_000_000.0 / f64::from(speed.max(0.01));
-    (due + length).max(now)
-}
-
 /// What AVFoundation says about the file being played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -195,25 +188,6 @@ mod tests {
         assert_eq!(sentence(-11835), "This video is copy protected");
         assert_eq!(sentence(-1100), "The file is missing");
         assert_eq!(sentence(-1), "This video could not be played");
-    }
-
-    #[test]
-    fn pictures_follow_the_file_and_not_the_timer() {
-        // A timer 4 ms late does not push the next picture back.
-        assert_eq!(next_due(10.0, 1_000_000, 1.0, 10.004), 10.1);
-    }
-
-    #[test]
-    fn speed_shortens_and_lengthens() {
-        assert_eq!(next_due(10.0, 1_000_000, 2.0, 10.0), 10.05);
-        assert_eq!(next_due(10.0, 1_000_000, 0.5, 10.0), 10.2);
-    }
-
-    #[test]
-    fn a_late_picture_is_not_caught_up() {
-        // After a long stop, the next one comes at once and the rest at the
-        // usual pace, instead of all of them in a rush.
-        assert_eq!(next_due(10.0, 1_000_000, 1.0, 60.0), 60.0);
     }
 
     #[test]

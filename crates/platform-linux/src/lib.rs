@@ -3,6 +3,34 @@
 //! everywhere, so they are tested on any computer.
 
 pub mod heads;
+pub mod place;
 
 #[cfg(target_os = "linux")]
+mod frames;
+#[cfg(target_os = "linux")]
+pub mod gif;
+#[cfg(target_os = "linux")]
+pub mod video;
+#[cfg(target_os = "linux")]
+pub mod waker;
+#[cfg(target_os = "linux")]
 pub mod wayland;
+
+use engine::pause::Area;
+
+/// The same news a session gives on the other systems.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VideoEvent {
+    /// The first picture is on a display. Comes once.
+    FirstFrame,
+    /// Playback has ended for good, with a plain sentence. Nothing follows.
+    Failed(String),
+}
+
+/// The displays a session draws to, by id.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Targets {
+    pub displays: Vec<String>,
+    /// The whole area one picture is spread over, when it is.
+    pub span: Option<Area>,
+}

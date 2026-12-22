@@ -3,11 +3,16 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fs::File;
 use std::io::Write;
 use std::os::fd::{AsFd, BorrowedFd};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use engine::library::Fit;
-use engine::{Display, fit::fit_rects};
+use engine::pause::Area;
+use engine::{Display, Fit};
+use rustix::fs::{MemfdFlags, memfd_create};
 use wayland_client::backend::WaylandError;
 use wayland_client::protocol::{
     wl_buffer, wl_compositor, wl_output, wl_region, wl_registry, wl_shm, wl_shm_pool,
@@ -23,6 +28,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use crate::heads::{self, Head};
+use crate::place::place;
 
 /// Why the wallpaper cannot be shown.
 #[derive(Debug)]
@@ -56,12 +62,56 @@ fn lost(why: impl fmt::Display) -> Problem {
     Problem::Lost(why.to_string())
 }
 
-/// A picture for a surface: a buffer and its size in pixels.
+/// Whether the desktop may still be reading a buffer.
+type Busy = Arc<AtomicBool>;
+
+/// A buffer that is given back when nothing uses it any more.
+pub struct Buffer {
+    buffer: wl_buffer::WlBuffer,
+    busy: Busy,
+}
+
+impl Buffer {
+    pub fn is_busy(&self) -> bool {
+        self.busy.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        self.buffer.destroy();
+    }
+}
+
+/// A picture for a surface.
 #[derive(Clone)]
 pub struct Picture {
-    pub buffer: wl_buffer::WlBuffer,
+    pub buffer: Rc<Buffer>,
+    /// In pixels.
     pub size: (u32, u32),
     pub fit: Fit,
+    /// What the picture is spread over when it covers several displays, in
+    /// the desktop's units like the displays' areas.
+    pub span: Option<Area>,
+}
+
+/// Memory that the desktop reads pictures from.
+pub struct SharedMemory {
+    file: File,
+    pool: wl_shm_pool::WlShmPool,
+}
+
+impl SharedMemory {
+    pub fn file(&self) -> &File {
+        &self.file
+    }
+}
+
+impl Drop for SharedMemory {
+    fn drop(&mut self) {
+        // What buffers use of it stays until they are gone too.
+        self.pool.destroy();
+    }
 }
 
 struct Output {
@@ -80,41 +130,49 @@ struct Panel {
     port: wp_viewport::WpViewport,
     /// Known once the desktop has answered; nothing is shown before.
     size: Option<(u32, u32)>,
+    /// The desktop's newest request for a size, until it is answered.
+    asked: Option<u32>,
     shown: Option<Picture>,
+    /// Where `shown` is spread, from this display's own corner.
+    span: Option<Area>,
 }
 
 impl Panel {
     /// Shows the whole panel again, after a new size or picture.
-    fn lay_out(&self, black: &wl_buffer::WlBuffer) {
+    fn lay_out(&self, black: &Buffer) {
         let Some(size) = self.size else { return };
         self.base_port.set_destination(size.0 as i32, size.1 as i32);
-        self.base.attach(Some(black), 0, 0);
-        self.base.damage_buffer(0, 0, i32::MAX, i32::MAX);
+        self.base.attach(Some(&black.buffer), 0, 0);
+        self.base.damage_buffer(0, 0, 1, 1);
         if let Some(p) = &self.shown {
-            let (from, to) = fit_rects(p.fit, p.size, size);
-            if from.right > from.left && to.right > to.left {
-                self.port.set_source(
-                    from.left.into(),
-                    from.top.into(),
-                    (from.right - from.left).into(),
-                    (from.bottom - from.top).into(),
-                );
-                self.port
-                    .set_destination(to.right - to.left, to.bottom - to.top);
-                self.sub.set_position(to.left, to.top);
+            match place(p.fit, p.size, size, self.span) {
+                Some(at) => {
+                    let [x, y, w, h] = at.source;
+                    self.port.set_source(x, y, w, h);
+                    self.port.set_destination(at.size.0, at.size.1);
+                    self.sub.set_position(at.corner.0, at.corner.1);
+                    self.attach(p);
+                }
+                // Spread, and none of it lies here.
+                None => self.blank(),
             }
-            self.attach(p);
         } else {
-            self.picture.attach(None, 0, 0);
-            self.picture.commit();
+            self.blank();
         }
         // The position of the picture counts from this commit on.
         self.base.commit();
     }
 
+    fn blank(&self) {
+        self.picture.attach(None, 0, 0);
+        self.picture.commit();
+    }
+
     fn attach(&self, p: &Picture) {
-        self.picture.attach(Some(&p.buffer), 0, 0);
-        self.picture.damage_buffer(0, 0, i32::MAX, i32::MAX);
+        p.buffer.busy.store(true, Ordering::Release);
+        self.picture.attach(Some(&p.buffer.buffer), 0, 0);
+        let (width, height) = (p.size.0 as i32, p.size.1 as i32);
+        self.picture.damage_buffer(0, 0, width, height);
         self.picture.commit();
     }
 }
@@ -140,7 +198,7 @@ struct State {
     viewporter: Option<wp_viewporter::WpViewporter>,
     layers: Option<ZwlrLayerShellV1>,
     places: Option<zxdg_output_manager_v1::ZxdgOutputManagerV1>,
-    black: Option<wl_buffer::WlBuffer>,
+    black: Option<Rc<Buffer>>,
     /// By the number the desktop gives each while it is connected.
     outputs: BTreeMap<u32, Output>,
     panels: BTreeMap<u32, Panel>,
@@ -150,6 +208,18 @@ struct State {
 impl State {
     fn heads(&self) -> Vec<Head> {
         self.outputs.values().map(|o| o.head.clone()).collect()
+    }
+
+    /// Lays out the panels whose size has changed. A display that is turned
+    /// asks for several sizes in a row; only the last one counts.
+    fn answer(&mut self) {
+        let Some(black) = &self.black else { return };
+        for panel in self.panels.values_mut() {
+            if let Some(serial) = panel.asked.take() {
+                panel.layer.ack_configure(serial);
+                panel.lay_out(black);
+            }
+        }
     }
 
     /// The desktop's number of a display.
@@ -202,7 +272,8 @@ impl Wayland {
     /// Waits until the desktop has answered everything asked so far.
     pub fn settle(&mut self) -> Result<(), Problem> {
         self.queue.roundtrip(&mut self.state).map_err(lost)?;
-        Ok(())
+        self.state.answer();
+        self.flush()
     }
 
     /// Readable when [`Wayland::read`] has something to do.
@@ -222,6 +293,7 @@ impl Wayland {
             }
         }
         self.queue.dispatch_pending(&mut self.state).map_err(lost)?;
+        self.state.answer();
         self.flush()?;
         Ok(std::mem::take(&mut self.state.displays_changed))
     }
@@ -239,35 +311,46 @@ impl Wayland {
     }
 
     /// A picture of one plain colour, one pixel in size.
-    pub fn colour(&self, [r, g, b]: [u8; 3]) -> Result<wl_buffer::WlBuffer, Problem> {
+    pub fn colour(&self, [r, g, b]: [u8; 3]) -> Result<Rc<Buffer>, Problem> {
         if let Some(plain) = &self.state.plain {
             let part = |v: u8| u32::from(v) * (u32::MAX / 255);
             let handle = self.queue.handle();
-            return Ok(plain.create_u32_rgba_buffer(
-                part(r),
-                part(g),
-                part(b),
-                u32::MAX,
-                &handle,
-                (),
-            ));
+            let busy = Busy::default();
+            let (r, g, b) = (part(r), part(g), part(b));
+            let buffer = plain.create_u32_rgba_buffer(r, g, b, u32::MAX, &handle, busy.clone());
+            return Ok(Rc::new(Buffer { buffer, busy }));
         }
         self.pixels((1, 1), &[b, g, r, 255])
     }
 
     /// A picture from pixels: blue, green, red and an unused byte each.
-    pub fn pixels(&self, size: (u32, u32), bgrx: &[u8]) -> Result<wl_buffer::WlBuffer, Problem> {
-        let (w, h) = (size.0 as i32, size.1 as i32);
-        let bytes = i32::try_from(bgrx.len()).map_err(lost)?;
+    pub fn pixels(&self, size: (u32, u32), bgrx: &[u8]) -> Result<Rc<Buffer>, Problem> {
         assert_eq!(u64::from(size.0) * u64::from(size.1) * 4, bgrx.len() as u64);
-        let mut file = tempfile::tempfile().map_err(lost)?;
-        file.write_all(bgrx).map_err(lost)?;
-        let handle = self.queue.handle();
+        let memory = self.memory(bgrx.len())?;
+        memory.file().write_all(bgrx).map_err(lost)?;
+        Ok(self.buffer(&memory, 0, size))
+    }
+
+    /// New memory of this many bytes, all zero.
+    pub fn memory(&self, bytes: usize) -> Result<SharedMemory, Problem> {
+        let size = i32::try_from(bytes).map_err(lost)?;
+        let name = c"moving-wallpaper";
+        let file = File::from(memfd_create(name, MemfdFlags::CLOEXEC).map_err(lost)?);
+        file.set_len(bytes as u64).map_err(lost)?;
         let shm = self.state.shm.as_ref().expect("checked when connecting");
-        let pool = shm.create_pool(file.as_fd(), bytes, &handle, ());
-        let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, &handle, ());
-        pool.destroy();
-        Ok(buffer)
+        let pool = shm.create_pool(file.as_fd(), size, &self.queue.handle(), ());
+        Ok(SharedMemory { file, pool })
+    }
+
+    /// A picture of blue, green, red and an unused byte per pixel, that starts
+    /// `at` bytes into the memory.
+    pub fn buffer(&self, memory: &SharedMemory, at: usize, size: (u32, u32)) -> Rc<Buffer> {
+        let (w, h) = (size.0 as i32, size.1 as i32);
+        let busy = Busy::default();
+        let (handle, kind) = (self.queue.handle(), wl_shm::Format::Xrgb8888);
+        let pool = &memory.pool;
+        let buffer = pool.create_buffer(at as i32, w, h, w * 4, kind, &handle, busy.clone());
+        Rc::new(Buffer { buffer, busy })
     }
 
     /// Shows a picture on a display, black where it does not reach. False if
@@ -276,6 +359,13 @@ impl Wayland {
         let Some(number) = self.state.number(display) else {
             return Ok(false);
         };
+        let (left, top) = self.state.outputs[&number].head.position;
+        let span = picture.span.map(|s| Area {
+            left: s.left - left,
+            top: s.top - top,
+            right: s.right - left,
+            bottom: s.bottom - top,
+        });
         if !self.state.panels.contains_key(&number) {
             let panel = self.panel(number);
             self.state.panels.insert(number, panel);
@@ -284,12 +374,16 @@ impl Wayland {
         let same_place = panel
             .shown
             .as_ref()
-            .is_some_and(|old| old.size == picture.size && old.fit == picture.fit);
+            .is_some_and(|old| old.size == picture.size && old.fit == picture.fit)
+            && panel.span == span;
+        panel.span = span;
         panel.shown = Some(picture);
         if same_place && panel.size.is_some() {
             panel.attach(panel.shown.as_ref().expect("just set"));
-        } else if let Some(black) = &self.state.black {
-            panel.lay_out(black);
+            // The picture waits for its parent, so the two always match.
+            panel.base.commit();
+        } else if let Some(black) = self.state.black.clone() {
+            panel.lay_out(&black);
         }
         self.flush()?;
         Ok(true)
@@ -327,8 +421,6 @@ impl Wayland {
         let picture = compositor.create_surface(&handle, ());
         let subs = s.subcompositor.as_ref().expect(CHECKED);
         let sub = subs.get_subsurface(&picture, &base, &handle, ());
-        // Pictures come at their own pace.
-        sub.set_desync();
         // Empty regions: the mouse goes through.
         let nowhere = compositor.create_region(&handle, ());
         base.set_input_region(Some(&nowhere));
@@ -344,7 +436,9 @@ impl Wayland {
             picture,
             sub,
             size: None,
+            asked: None,
             shown: None,
+            span: None,
         }
     }
 }
@@ -485,10 +579,25 @@ impl Dispatch<zxdg_output_v1::ZxdgOutputV1, u32> for State {
     }
 }
 
+impl Dispatch<wl_buffer::WlBuffer, Busy> for State {
+    fn event(
+        _: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        event: wl_buffer::Event,
+        busy: &Busy,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            busy.store(false, Ordering::Release);
+        }
+    }
+}
+
 impl Dispatch<ZwlrLayerSurfaceV1, u32> for State {
     fn event(
         s: &mut Self,
-        layer: &ZwlrLayerSurfaceV1,
+        _: &ZwlrLayerSurfaceV1,
         event: zwlr_layer_surface_v1::Event,
         number: &u32,
         _: &Connection,
@@ -500,10 +609,9 @@ impl Dispatch<ZwlrLayerSurfaceV1, u32> for State {
                 width,
                 height,
             } => {
-                layer.ack_configure(serial);
-                if let (Some(panel), Some(black)) = (s.panels.get_mut(number), &s.black) {
+                if let Some(panel) = s.panels.get_mut(number) {
                     panel.size = Some((width, height));
-                    panel.lay_out(black);
+                    panel.asked = Some(serial);
                 }
             }
             // The display is gone, or the desktop wants the surface gone.
@@ -515,7 +623,6 @@ impl Dispatch<ZwlrLayerSurfaceV1, u32> for State {
     }
 }
 
-delegate_noop!(State: ignore wl_buffer::WlBuffer);
 delegate_noop!(State: ignore wl_compositor::WlCompositor);
 delegate_noop!(State: ignore wl_region::WlRegion);
 delegate_noop!(State: ignore wl_shm::WlShm);
