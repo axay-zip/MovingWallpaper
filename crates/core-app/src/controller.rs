@@ -396,8 +396,11 @@ impl<P: Platform> Controller<P> {
             self.updated_from = (!before.is_empty()).then_some(before);
             self.platform.save(&self.settings);
         }
-        self.platform
-            .set_start_with_computer(self.settings.start_with_computer);
+        // Not before the person has seen the choice on the welcome page.
+        if self.settings.welcome_done {
+            self.platform
+                .set_start_with_computer(self.settings.start_with_computer);
+        }
         self.platform
             .set_same_everywhere(self.settings.same_background_everywhere);
         if let Some(reason) = crashed {
@@ -1307,6 +1310,8 @@ impl<P: Platform> Controller<P> {
             Request::FinishWelcome => {
                 self.settings.welcome_done = true;
                 self.platform.save(&self.settings);
+                self.platform
+                    .set_start_with_computer(self.settings.start_with_computer);
                 Reply::Done
             }
             Request::OpenWindow => {

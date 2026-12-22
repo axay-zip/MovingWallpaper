@@ -414,6 +414,42 @@ fn background_start_is_silent() {
     assert_eq!(c.platform.starts().len(), 1);
 }
 
+fn login_calls(c: &Controller<Fake>) -> Vec<&Call> {
+    let calls = c.platform.calls.iter();
+    calls
+        .filter(|call| matches!(call, Call::StartWithComputer(_)))
+        .collect()
+}
+
+#[test]
+fn nothing_starts_with_the_computer_before_the_welcome_is_finished() {
+    for how in [Launch::Normal, Launch::Background] {
+        let mut c = Controller::new(Fake::new(), Settings::default(), two());
+        c.launch(how, None);
+        assert!(login_calls(&c).is_empty());
+    }
+}
+
+#[test]
+fn finishing_the_welcome_starts_with_the_computer() {
+    let mut c = Controller::new(Fake::new(), Settings::default(), two());
+    c.launch(Launch::Normal, None);
+    c.request(Request::FinishWelcome);
+    assert_eq!(login_calls(&c), [&Call::StartWithComputer(true)]);
+}
+
+#[test]
+fn finishing_the_welcome_keeps_starting_with_the_computer_off() {
+    let mut c = Controller::new(Fake::new(), Settings::default(), two());
+    c.launch(Launch::Normal, None);
+    c.request(Request::SetSettings(SettingsPatch {
+        start_with_computer: Some(false),
+        ..SettingsPatch::default()
+    }));
+    c.request(Request::FinishWelcome);
+    assert!(!login_calls(&c).contains(&&Call::StartWithComputer(true)));
+}
+
 #[test]
 fn start_with_computer_follows_the_setting() {
     let mut c = controller(playing_settings(&two()), two());
