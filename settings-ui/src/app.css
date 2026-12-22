@@ -285,3 +285,41 @@ summary:focus-visible {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* WebKitGTK fills empty boxes with white in the dark look, so that they seem
+   chosen. On Linux they are drawn here instead. */
+:root[data-system='linux'] input:is([type='radio'], [type='checkbox']) {
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--quiet);
+  border-radius: 3px;
+  background: var(--surface);
+}
+
+:root[data-system='linux'] input[type='radio'] {
+  border-radius: 50%;
+}
+
+:root[data-system='linux'] input:is([type='radio'], [type='checkbox']):checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+:root[data-system='linux'] input:is([type='radio'], [type='checkbox']):checked::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-text);
+}
+
+:root[data-system='linux'] input[type='checkbox']:checked::before {
+  width: 10px;
+  height: 10px;
+  border-radius: 0;
+  clip-path: polygon(14% 47%, 0 62%, 38% 95%, 100% 22%, 85% 8%, 37% 66%);
+}

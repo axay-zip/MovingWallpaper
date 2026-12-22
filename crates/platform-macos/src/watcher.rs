@@ -144,7 +144,7 @@ impl Inner {
         let news = self.watch.borrow_mut().notice(n);
         self.pass_on(news);
         // Whatever changed in the meantime is seen at once.
-        if self.watch.borrow().next_look().is_some() {
+        if watch::next_look(&self.watch.borrow()).is_some() {
             self.look();
         }
     }
@@ -162,7 +162,7 @@ impl Inner {
         if let Some(old) = self.timer.borrow_mut().take() {
             old.invalidate();
         }
-        let Some(seconds) = self.watch.borrow().next_look() else {
+        let Some(seconds) = watch::next_look(&self.watch.borrow()) else {
             return;
         };
         let inner = Rc::downgrade(self);
@@ -262,7 +262,7 @@ impl Watcher {
         for name in looks {
             self.on(&workspace, name, |inner| {
                 // While locked or asleep there is nothing to look for.
-                if inner.watch.borrow().next_look().is_some() {
+                if watch::next_look(&inner.watch.borrow()).is_some() {
                     inner.look();
                 }
             });

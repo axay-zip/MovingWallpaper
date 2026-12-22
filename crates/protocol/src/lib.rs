@@ -6,6 +6,8 @@
 //! id 0 answers a line whose id could not be read.
 
 pub mod link;
+#[cfg(unix)]
+pub mod socket;
 
 use engine::pause::Reason;
 use engine::settings::{Quality, Spread, Theme};
@@ -306,11 +308,14 @@ pub enum System {
     #[default]
     Windows,
     Mac,
+    Linux,
 }
 
 impl System {
     pub const HERE: System = if cfg!(target_os = "macos") {
         System::Mac
+    } else if cfg!(target_os = "linux") {
+        System::Linux
     } else {
         System::Windows
     };

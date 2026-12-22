@@ -28,6 +28,10 @@ platform-windows.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 platform-macos.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+platform-linux.workspace = true
+glib.workspace = true
+
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = ["Win32_Foundation", "Win32_System_Registry"]

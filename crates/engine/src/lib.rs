@@ -15,6 +15,7 @@ pub mod settings;
 pub mod sound;
 pub mod still;
 pub mod taskbar;
+pub mod watch;
 
 pub use display::{Changes, Display, plan_changes};
 pub use estimate::{Estimate, Limits, Media, Screen, Trial, Verdict, estimate, verdict};

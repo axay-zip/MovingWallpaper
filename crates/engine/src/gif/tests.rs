@@ -76,3 +76,22 @@ fn previous_saves_and_restores_only_the_frame() {
     // The restored square and the new pixel, and not the whole canvas.
     assert_eq!(canvas.dirty.take(), Some(rect(1, 1, 7, 7)));
 }
+
+#[test]
+fn pictures_follow_the_file_and_not_the_timer() {
+    // A timer 4 ms late does not push the next picture back.
+    assert_eq!(next_due(10.0, 1_000_000, 1.0, 10.004), 10.1);
+}
+
+#[test]
+fn speed_shortens_and_lengthens() {
+    assert_eq!(next_due(10.0, 1_000_000, 2.0, 10.0), 10.05);
+    assert_eq!(next_due(10.0, 1_000_000, 0.5, 10.0), 10.2);
+}
+
+#[test]
+fn a_late_picture_is_not_caught_up() {
+    // After a long stop, the next one comes at once and the rest at the
+    // usual pace, instead of all of them in a rush.
+    assert_eq!(next_due(10.0, 1_000_000, 1.0, 60.0), 60.0);
+}

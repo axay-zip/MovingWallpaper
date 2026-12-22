@@ -6,14 +6,17 @@ mod real;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use crate::controller::{Controller, Key, Launch, Platform, Played};
 use crate::crash_guard::{CrashGuard, Start};
 use crate::shared::{brand, next_wallpaper};
-use engine::settings::{Loaded, Settings, config_dir};
+use crate::unix::{
+    Channel, ask_running_copy, command, forward_requests, load_settings, now_epoch_ms, serve,
+};
+use engine::settings::config_dir;
 use platform_macos::app::{self, MainThreadMarker, Moment};
-use platform_macos::channel::{Incoming, Server, channel_path, connect};
+use platform_macos::channel::{Incoming, Server, channel_path};
 use platform_macos::displays::displays;
 use platform_macos::menu::{Choice, MenuBarItem};
 use platform_macos::rules::VideoEvent;
@@ -58,13 +61,6 @@ fn post(news: News) {
     app::soon(move |mtm| handle(mtm, news));
 }
 
-fn now_epoch_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 /// What is ready before macOS says that the program has started.
 struct Prepared {
     name: String,
@@ -99,33 +95,20 @@ pub fn run() {
             return;
         }
     };
-    // Commands for a running copy, as the menu sends them.
-    let command = if has("--quit") {
-        Some(Request::Quit)
-    } else if has("--pause") {
-        Some(Request::Pause(true))
-    } else if has("--resume") {
-        Some(Request::Pause(false))
-    } else {
-        None
-    };
-    if let Some(request) = command {
+    if let Some(request) = command(&args) {
         ask_running_copy(&channel, request);
         return;
     }
-    let (server, inbox) = match Server::start(&channel) {
-        Ok((server, inbox)) => (Some(server), Some(inbox)),
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            // Already running: ask that copy to open its window, then end.
+    let (server, inbox) = match serve(&channel) {
+        Channel::Ours(server, inbox) => (Some(server), Some(inbox)),
+        Channel::Taken => {
+            // Ask that copy to open its window, then end.
             if !background {
                 ask_running_copy(&channel, Request::OpenWindow);
             }
             return;
         }
-        Err(e) => {
-            tracing::error!("the settings window cannot be served: {e}");
-            (None, None)
-        }
+        Channel::Broken => (None, None),
     };
     let prepared = RefCell::new(Some(Prepared {
         name,
@@ -153,17 +136,7 @@ fn started(mtm: MainThreadMarker, prepared: Prepared, at_login: bool) {
         inbox,
         background,
     } = prepared;
-    let (settings, damaged) = match engine::settings::load(&places.settings) {
-        Ok(Loaded::Fine(s)) => (s, false),
-        Ok(Loaded::Recovered { settings, .. }) => (settings, true),
-        Err(e) => {
-            tracing::error!("the settings cannot be read: {e}");
-            (Settings::default(), true)
-        }
-    };
-    if damaged {
-        tracing::warn!("the settings file was damaged; defaults are used and a copy was kept");
-    }
+    let settings = load_settings(&places.settings);
     let (guard, start) = CrashGuard::begin(&places.data, now_epoch_ms());
     let crashed = match start {
         Start::Normal => None,
@@ -177,7 +150,7 @@ fn started(mtm: MainThreadMarker, prepared: Prepared, at_login: bool) {
     let computer = watcher.computer();
     real.watcher = Some(watcher);
     if let Some(inbox) = inbox {
-        forward_requests(inbox);
+        forward_requests(inbox, |r| post(News::Request(r)));
     }
     let menu = MenuBarItem::new(mtm, &name, |choice| post(News::Chosen(choice)));
 
@@ -223,31 +196,6 @@ fn places(name: &str) -> Option<Places> {
         cache: folder("Caches")?,
         program_dir,
     })
-}
-
-fn ask_running_copy(channel: &std::path::Path, request: Request) {
-    match connect(channel, Duration::from_secs(3)) {
-        Ok((client, _pushes)) => {
-            if let Err(e) = client.request(request, Duration::from_secs(10)) {
-                tracing::warn!("the running copy did not answer: {e:?}");
-            }
-        }
-        Err(e) => tracing::warn!("cannot reach the running copy: {e}"),
-    }
-}
-
-/// Requests arrive on the channel's threads; this hands them over.
-fn forward_requests(inbox: Receiver<Incoming>) {
-    let spawned = std::thread::Builder::new()
-        .name("requests".into())
-        .spawn(move || {
-            while let Ok(incoming) = inbox.recv() {
-                post(News::Request(incoming));
-            }
-        });
-    if let Err(e) = spawned {
-        tracing::error!("cannot start the request thread: {e}");
-    }
 }
 
 fn handle(mtm: MainThreadMarker, news: News) {

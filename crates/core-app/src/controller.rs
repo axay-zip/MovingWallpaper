@@ -57,6 +57,16 @@ pub trait Platform {
     fn bars_see_through(&self) -> bool {
         false
     }
+    /// Whether the wallpaper may still show on a display that windows cover,
+    /// because many windows there are a little see-through.
+    fn shows_through(&self, _: &Display) -> bool {
+        false
+    }
+    /// Whether a paused display keeps its last picture by itself when the
+    /// player is freed. Then no still is needed for that.
+    fn keeps_last_picture(&self) -> bool {
+        false
+    }
     fn computer(&self) -> Computer;
     fn usage(&self) -> Usage;
     fn limits(&self) -> Limits;
@@ -83,6 +93,12 @@ pub trait Platform {
     fn end(&mut self, key: Key) -> i64;
     /// Hides the wallpaper window of a display that nothing draws to.
     fn hide(&mut self, display: &str);
+    /// The same for a display that is paused for long, which will play again.
+    /// `visible`: part of it can be seen, so it keeps its last picture if it
+    /// can. Called before the player is freed.
+    fn rest(&mut self, display: &str, _visible: bool) {
+        self.hide(display);
+    }
 
     /// Makes a still of `wallpaper` the background of `display`; the result
     /// comes back through [`Controller::still_done`].
@@ -215,6 +231,8 @@ pub struct Controller<P: Platform> {
     /// The still each display's background was given last.
     stills: BTreeMap<String, Still>,
     hidden: BTreeSet<String>,
+    /// Of those, the ones that only rest, and whether they are in view.
+    resting: BTreeMap<String, bool>,
     /// After repeated crashes no file is opened until the person resumes, in
     /// case a file is what crashes the app.
     safe_mode: bool,
@@ -261,6 +279,7 @@ impl<P: Platform> Controller<P> {
             next_missing_check: None,
             stills: BTreeMap::new(),
             hidden: BTreeSet::new(),
+            resting: BTreeMap::new(),
             safe_mode: false,
             quitting: false,
             optimizing: None,
@@ -587,6 +606,7 @@ impl<P: Platform> Controller<P> {
             self.phases.remove(&id);
             self.reasons.remove(&id);
             self.hidden.remove(&id);
+            self.resting.remove(&id);
         }
         self.displays = displays;
         self.check_missing();
@@ -673,6 +693,7 @@ impl<P: Platform> Controller<P> {
         for d in &s.displays {
             self.platform.hide(d);
             self.hidden.insert(d.clone());
+            self.resting.remove(d);
         }
         let now = self.platform.now_ms();
         let times = self.failures.entry(s.wallpaper).or_default();
@@ -720,13 +741,13 @@ impl<P: Platform> Controller<P> {
             );
             // Under a see-through taskbar the wallpaper still shows: keep
             // its picture (the decoder is freed) instead of letting it go.
-            if see_through
-                && decision
-                    == (Decision::Pause {
-                        reason: Reason::Covered,
-                        visible: false,
-                    })
-                && taskbar_strip_shows(d.area, d.work_area, &windows)
+            if decision
+                == (Decision::Pause {
+                    reason: Reason::Covered,
+                    visible: false,
+                })
+                && (self.platform.shows_through(d)
+                    || see_through && taskbar_strip_shows(d.area, d.work_area, &windows))
             {
                 decision = Decision::Pause {
                     reason: Reason::Covered,
@@ -974,8 +995,17 @@ impl<P: Platform> Controller<P> {
     }
 
     fn hide_once(&mut self, display: &str) {
-        if self.hidden.insert(display.to_string()) {
+        let rested = self.resting.remove(display).is_some();
+        if self.hidden.insert(display.to_string()) || rested && self.platform.keeps_last_picture() {
             self.platform.hide(display);
+        }
+    }
+
+    fn rest_once(&mut self, display: &str, visible: bool) {
+        let before = self.resting.insert(display.to_string(), visible);
+        let new = self.hidden.insert(display.to_string());
+        if new || self.platform.keeps_last_picture() && before != Some(visible) {
+            self.platform.rest(display, visible);
         }
     }
 
@@ -1003,13 +1033,15 @@ impl<P: Platform> Controller<P> {
         // memory, and keeping it apart from the player leaked.
         // A clock's still has no time on it, so a paused clock is kept.
         let tells_time = w.scene().is_some_and(|s| s.tells_time());
+        let keeps = self.platform.keeps_last_picture();
         let on_still = |d: &String| {
             phase(d) == Phase::DecoderReleased
                 && !tells_time
-                && self
-                    .stills
-                    .get(d)
-                    .is_some_and(|s| s.wallpaper == id && s.ready)
+                && (keeps
+                    || self
+                        .stills
+                        .get(d)
+                        .is_some_and(|s| s.wallpaper == id && s.ready))
         };
         let gone = |d: &String| phase(d) == Phase::AllReleased || on_still(d);
         let live: Vec<String> = displays.iter().filter(|d| !gone(d)).cloned().collect();
@@ -1025,13 +1057,19 @@ impl<P: Platform> Controller<P> {
             .cloned()
             .collect();
         for d in &hide {
-            self.hide_once(d);
+            if blocked {
+                self.hide_once(d);
+            } else {
+                self.rest_once(d, phase(d) != Phase::AllReleased);
+            }
         }
         if blocked || live.is_empty() {
             if let Some(i) = index {
                 let s = self.sessions.remove(i);
                 for d in &s.displays {
-                    self.hide_once(d);
+                    if !displays.contains(d) {
+                        self.hide_once(d);
+                    }
                 }
                 self.end_session(s);
             }
@@ -1060,6 +1098,7 @@ impl<P: Platform> Controller<P> {
         };
         for d in &surfaces {
             self.hidden.remove(d);
+            self.resting.remove(d);
         }
         match index {
             None => {
@@ -1113,7 +1152,7 @@ impl<P: Platform> Controller<P> {
     }
 
     fn give_stills(&mut self, id: u64, path: &Path, displays: &[String]) {
-        if !self.settings.set_still {
+        if !self.settings.set_still || self.platform.keeps_last_picture() {
             return;
         }
         let now = self.platform.now_ms();

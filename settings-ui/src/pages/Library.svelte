@@ -18,7 +18,7 @@
     core: State
     /** Turns a file the core named into a URL the page may load. */
     fileUrl: (path: string) => string
-    /** Asks Windows which files to add; `null` when cancelled. */
+    /** Asks the person which files to add; `null` when cancelled. */
     pickFiles: () => Promise<string[] | null>
     /** Files are being dragged over the window. */
     dragging?: boolean
@@ -70,7 +70,7 @@
 
     {#if switchProblem}<p class="problem" role="alert">{switchProblem}</p>{/if}
     {#if !core.settings.wallpaper_on}
-      <p class="quiet">The moving wallpaper is off; your own background shows.{#if core.system !== 'mac'}{' '}The taskbar look can stay on.{/if}</p>
+      <p class="quiet">The moving wallpaper is off; your own background shows.{#if core.system === 'windows'}{' '}The taskbar look can stay on.{/if}</p>
     {/if}
 
     {#if library.length === 0}

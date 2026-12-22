@@ -5,17 +5,21 @@
 //! uninstaller uses it.
 //!
 //! What the wallpaper does is decided in `controller`, the same on every
-//! system; `win` and `mac` carry it out.
+//! system; `win`, `mac` and `linux` carry it out.
 
 #![windows_subsystem = "windows"]
-// On a Mac the taskbar and the smaller copies stay unused.
+// Elsewhere the taskbar and the smaller copies stay unused.
 #[cfg_attr(not(windows), allow(dead_code))]
 mod controller;
 mod crash_guard;
+#[cfg(target_os = "linux")]
+mod linux;
 mod logfile;
 #[cfg(target_os = "macos")]
 mod mac;
 mod shared;
+#[cfg(unix)]
+mod unix;
 #[cfg(windows)]
 mod win;
 
@@ -24,4 +28,6 @@ fn main() {
     win::run();
     #[cfg(target_os = "macos")]
     mac::run();
+    #[cfg(target_os = "linux")]
+    linux::run();
 }

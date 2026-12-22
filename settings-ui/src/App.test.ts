@@ -165,9 +165,9 @@ describe('App welcome', () => {
     expect(document.querySelector('nav')).not.toBeNull()
   })
 
-  it('a Mac has no taskbar page and no Windows wording', async () => {
+  it('only Windows has a taskbar page and Windows wording', async () => {
     const text: string[] = []
-    for (const system of ['windows', 'mac'] as const) {
+    for (const system of ['windows', 'mac', 'linux'] as const) {
       const state = { ...mockState(), system }
       const bridge = { ...mockBridge({ reachable: true }), request: async () => ({ type: 'state' as const, data: state }) }
       app = mount(App, {
@@ -186,5 +186,8 @@ describe('App welcome', () => {
     expect(text[0]).toContain('Windows')
     expect(text[1]).not.toMatch(/Taskbar|Windows|installer/)
     expect(text[1]).toContain('Same as macOS')
+    expect(text[2]).not.toMatch(/Taskbar|Windows|installer|Mac|still picture/)
+    expect(text[2]).toContain('Same as the desktop')
+    expect(text[2]).toContain('exec-once = moving-wallpaper --background')
   })
 })

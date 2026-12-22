@@ -8,8 +8,27 @@
 
   const editor = new SettingsEditor(() => bridge, () => core, (state) => onstate(state))
   const mac = $derived(core.system === 'mac')
+  const words = $derived(
+    {
+      windows: {
+        look: 'Same as Windows',
+        start: 'sign in to Windows',
+        update: 'Running a newer installer updates the app and keeps your settings.',
+      },
+      mac: {
+        look: 'Same as macOS',
+        start: 'log in to your Mac',
+        update: 'Replacing the app with a newer one keeps your settings.',
+      },
+      linux: {
+        look: 'Same as the desktop',
+        start: 'log in',
+        update: 'Installing a newer package keeps your settings.',
+      },
+    }[core.system],
+  )
   const themes: [Theme, string][] = $derived([
-    ['system', mac ? 'Same as macOS' : 'Same as Windows'],
+    ['system', words.look],
     ['light', 'Light'],
     ['dark', 'Dark'],
   ])
@@ -33,47 +52,58 @@
       <input type="checkbox" checked={editor.s.start_with_computer} onchange={(e) => editor.set('start_with_computer', e.currentTarget.checked)} />
       <span>
         <span class="label">Start with the computer</span>
-        <span class="note">The wallpaper starts quietly when you {mac ? 'log in to your Mac' : 'sign in to Windows'}.</span>
+        <span class="note">The wallpaper starts quietly when you {words.start}.</span>
       </span>
     </label>
+    {#if core.system === 'linux' && editor.s.start_with_computer}
+      <p class="note sub">
+        Sway and Hyprland may not start apps from the autostart folder by themselves. If yours does not, add this line
+        to its settings:<br />
+        Sway: <code>exec {__APP_COMMAND__} --background</code><br />
+        Hyprland: <code>exec-once = {__APP_COMMAND__} --background</code>
+      </p>
+    {/if}
   </div>
 
-  <div class="group" data-setting>
-    <label class="choice">
-      <input type="checkbox" checked={editor.s.set_still} onchange={(e) => editor.set('set_still', e.currentTarget.checked)} />
-      <span>
-        <span class="label">Set a still picture as the {mac ? 'desktop picture' : 'Windows background'}</span>
-        <span class="note">
-          A picture from the wallpaper shows whenever the video is not playing. Your own background comes back when
-          you quit.
-        </span>
-      </span>
-    </label>
-    {#if editor.s.set_still}
-      <label class="choice sub">
-        <input
-          type="checkbox"
-          checked={editor.s.same_background_everywhere}
-          onchange={(e) => editor.set('same_background_everywhere', e.currentTarget.checked)}
-        />
+  <!-- On Linux the last picture stays by itself; the person's own background is never changed. -->
+  {#if core.system !== 'linux'}
+    <div class="group" data-setting>
+      <label class="choice">
+        <input type="checkbox" checked={editor.s.set_still} onchange={(e) => editor.set('set_still', e.currentTarget.checked)} />
         <span>
-          <span class="label">My {mac ? 'desktops (Spaces)' : 'virtual desktops'} all show the same background</span>
+          <span class="label">Set a still picture as the {mac ? 'desktop picture' : 'Windows background'}</span>
           <span class="note">
-            {#if mac}
-              The app cannot see the pictures of your other desktops, so it sets the still picture only when you confirm
-              this. A desktop with its own picture may keep it.
-            {:else}
-              Lets the app use the still picture while you have more than one virtual desktop. A desktop given its own
-              picture in Task View may keep it.
-            {/if}
+            A picture from the wallpaper shows whenever the video is not playing. Your own background comes back when
+            you quit.
           </span>
         </span>
       </label>
-    {/if}
-    {#if editor.s.set_still && core.still_note}
-      <p class="warning">{core.still_note}</p>
-    {/if}
-  </div>
+      {#if editor.s.set_still}
+        <label class="choice sub">
+          <input
+            type="checkbox"
+            checked={editor.s.same_background_everywhere}
+            onchange={(e) => editor.set('same_background_everywhere', e.currentTarget.checked)}
+          />
+          <span>
+            <span class="label">My {mac ? 'desktops (Spaces)' : 'virtual desktops'} all show the same background</span>
+            <span class="note">
+              {#if mac}
+                The app cannot see the pictures of your other desktops, so it sets the still picture only when you confirm
+                this. A desktop with its own picture may keep it.
+              {:else}
+                Lets the app use the still picture while you have more than one virtual desktop. A desktop given its own
+                picture in Task View may keep it.
+              {/if}
+            </span>
+          </span>
+        </label>
+      {/if}
+      {#if editor.s.set_still && core.still_note}
+        <p class="warning">{core.still_note}</p>
+      {/if}
+    </div>
+  {/if}
 
   {#if editor.problem}<p class="problem" role="alert">{editor.problem}</p>{/if}
 
@@ -83,9 +113,7 @@
     <p class="note">
       The app never goes online, so it cannot tell you about new versions. They are at
       <span class="address">github.com/axay-zip/MovingWallpaper/releases</span>. 
-      {mac
-        ? 'Replacing the app with a newer one keeps your settings.'
-        : 'Running a newer installer updates the app and keeps your settings.'}
+      {words.update}
     </p>
     <details>
       <summary>Open-source notices</summary>
@@ -112,7 +140,8 @@
     margin: 0 0 8px;
   }
 
-  .address {
+  .address,
+  code {
     user-select: all;
   }
 

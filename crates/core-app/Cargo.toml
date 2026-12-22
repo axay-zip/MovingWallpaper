@@ -30,8 +30,15 @@ features = [
 [target.'cfg(target_os = "macos")'.dependencies]
 platform-macos.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+platform-linux.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+dbus.workspace = true
+gstreamer.workspace = true
 
 [lints]
 workspace = true

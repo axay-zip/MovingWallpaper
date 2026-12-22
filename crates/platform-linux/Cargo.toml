@@ -1,0 +1,37 @@
+[package]
+name = "platform-linux"
+description = "The app's surfaces, playback and system events on Wayland desktops."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus.workspace = true
+glow.workspace = true
+gstreamer.workspace = true
+gstreamer-app.workspace = true
+gstreamer-pbutils.workspace = true
+gstreamer-video.workspace = true
+khronos-egl.workspace = true
+libc.workspace = true
+pangocairo.workspace = true
+protocol.workspace = true
+rustix.workspace = true
+tracing.workspace = true
+wayland-backend.workspace = true
+wayland-client.workspace = true
+wayland-egl.workspace = true
+wayland-protocols.workspace = true
+wayland-protocols-wlr.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gif.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -26,6 +26,22 @@
 
   const hex = (c: number) => '#' + (c & 0xffffff).toString(16).padStart(6, '0')
   const backdropOf = (s: Scene): Backdrop | null => ('backdrop' in s ? s.backdrop : null)
+  const words = $derived(
+    {
+      windows: {
+        hours: 'As Windows shows them',
+        still: "The picture stands still while Windows' animation effects are turned off.",
+      },
+      mac: {
+        hours: 'As the Mac shows them',
+        still: 'The picture stands still while Reduce motion is on in the Accessibility settings.',
+      },
+      linux: {
+        hours: 'As in your region',
+        still: 'The picture stands still while your desktop is set to reduce motion.',
+      },
+    }[system],
+  )
   const hours = (v: boolean | null) => (v === null ? 'system' : v ? '24' : '12')
 </script>
 
@@ -46,7 +62,7 @@
           set({ hours24: v === 'system' ? null : v === '24' })
         }}
       >
-        <option value="system">{system === 'mac' ? 'As the Mac shows them' : 'As Windows shows them'}</option>
+        <option value="system">{words.hours}</option>
         <option value="24">24-hour</option>
         <option value="12">12-hour</option>
       </select>
@@ -116,11 +132,7 @@
     </div>
   {/if}
   {#if scene.kind === 'pond' || backdropOf(scene)?.kind === 'moving'}
-    <p class="aside">
-      {system === 'mac'
-        ? 'The picture stands still while Reduce motion is on in the Accessibility settings.'
-        : "The picture stands still while Windows' animation effects are turned off."}
-    </p>
+    <p class="aside">{words.still}</p>
   {/if}
 </fieldset>
 

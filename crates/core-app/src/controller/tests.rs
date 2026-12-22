@@ -30,6 +30,7 @@ enum Call {
     Command(Command),
     Nudge,
     SameEverywhere(bool),
+    Rest(String, bool),
 }
 
 struct Fake {
@@ -56,6 +57,10 @@ struct Fake {
     attach: Result<(), String>,
     /// As on a Mac: areas in points, and bars the wallpaper shows through.
     mac: bool,
+    /// As on Linux: pictures stay by themselves, and show through windows.
+    linux: bool,
+    /// There, the desktop says that nobody sees the wallpaper.
+    unseen: bool,
 }
 
 impl Fake {
@@ -84,6 +89,8 @@ impl Fake {
             last_play: None,
             attach: Ok(()),
             mac: false,
+            linux: false,
+            unseen: false,
         }
     }
 
@@ -118,6 +125,19 @@ impl Platform for Fake {
     }
     fn bars_see_through(&self) -> bool {
         self.mac
+    }
+    fn shows_through(&self, _: &Display) -> bool {
+        self.linux && !self.unseen
+    }
+    fn keeps_last_picture(&self) -> bool {
+        self.linux
+    }
+    fn rest(&mut self, display: &str, visible: bool) {
+        if self.linux {
+            self.calls.push(Call::Rest(display.into(), visible));
+        } else {
+            self.hide(display);
+        }
     }
     fn now_ms(&self) -> u64 {
         self.now.get()
@@ -2014,4 +2034,63 @@ fn a_smaller_copy_is_made_for_the_pixels_of_the_screen() {
         _ => None,
     });
     assert_eq!(asked, Some((3840, 2160)));
+}
+
+fn covered_on_linux(unseen: bool) -> Controller<Fake> {
+    let d = display("A", 0, true);
+    let mut c = controller(playing_settings(std::slice::from_ref(&d)), vec![d.clone()]);
+    c.platform.linux = true;
+    c.platform.unseen = unseen;
+    c.launch(Launch::Background, None);
+    c.platform.windows = vec![full(&d)];
+    c.windows_changed();
+    advance(&mut c, 11_100);
+    c
+}
+
+fn rests(c: &Controller<Fake>) -> Vec<bool> {
+    let calls = c.platform.calls.iter();
+    let rests = calls.filter_map(|call| match call {
+        Call::Rest(_, visible) => Some(*visible),
+        _ => None,
+    });
+    rests.collect()
+}
+
+#[test]
+fn on_linux_a_covered_wallpaper_keeps_its_picture_without_the_player() {
+    let mut c = covered_on_linux(false);
+    let calls = &c.platform.calls;
+    let at = |call: &Call| calls.iter().position(|c| c == call);
+    let rest = at(&Call::Rest("A".into(), true));
+    assert!(rest.is_some() && rest < at(&Call::End(1)), "{calls:?}");
+    assert!(!calls.iter().any(|c| matches!(c, Call::Still(..))));
+    assert!(!calls.contains(&Call::Hide("A".into())));
+    // The screen is locked: now the picture goes too, once.
+    c.computer_changed(Computer {
+        locked: true,
+        ..Computer::default()
+    });
+    advance(&mut c, 11_100);
+    advance(&mut c, 1_000);
+    assert_eq!(rests(&c), [true, false]);
+    // Turned off while it rests: the person's own background comes back.
+    c.request(Request::SetSettings(SettingsPatch {
+        wallpaper_on: Some(false),
+        ..SettingsPatch::default()
+    }));
+    let hides = c.platform.calls.iter();
+    assert_eq!(hides.filter(|c| matches!(c, Call::Hide(_))).count(), 1);
+}
+
+#[test]
+fn on_linux_an_unseen_wallpaper_is_freed_and_comes_back() {
+    let mut c = covered_on_linux(true);
+    assert_eq!(rests(&c), [false]);
+    assert!(c.platform.calls.contains(&Call::End(1)));
+    c.platform.unseen = false;
+    c.platform.windows.clear();
+    c.windows_changed();
+    advance(&mut c, 1_000);
+    assert_eq!(c.platform.starts().len(), 2);
 }

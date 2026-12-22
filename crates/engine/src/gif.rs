@@ -342,6 +342,13 @@ pub struct Shown {
     pub length: i64,
 }
 
+/// When the picture after this one is due, in seconds on the same clock as
+/// `due` and `now`. `length` is in 100-nanosecond units.
+pub fn next_due(due: f64, length: i64, speed: f32, now: f64) -> f64 {
+    let length = length as f64 / 10_000_000.0 / f64::from(speed.max(0.01));
+    (due + length).max(now)
+}
+
 /// The pictures of a GIF file.
 pub struct Reader {
     path: PathBuf,
@@ -487,6 +494,29 @@ impl Reader {
         self.time = self.time.saturating_add(length);
         self.frames += 1;
         Ok(Some(Shown { time, length }))
+    }
+
+    /// The next frame, from the start again after the last one.
+    pub fn next_looped(&mut self) -> Result<Shown> {
+        loop {
+            if let Some(shown) = self.next()? {
+                return Ok(shown);
+            }
+            // A file whose every pass is empty fails in `next`.
+            self.rewind()?;
+        }
+    }
+
+    /// The frame that is up at `at`, or the first one if the file is shorter.
+    /// For a reader that has just been opened.
+    pub fn frame_at(&mut self, at: i64) -> Result<Shown> {
+        while let Some(shown) = self.next()? {
+            if shown.time.saturating_add(shown.length) > at {
+                return Ok(shown);
+            }
+        }
+        self.rewind()?;
+        self.next_looped()
     }
 
     /// Back to the first frame.

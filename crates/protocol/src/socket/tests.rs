@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use crate::link::{MAX_CONNECTIONS, MAX_PENDING};
+use crate::{ErrorCode, Reply, Request, State, Usage, VERSION, encode_request};
 use engine::{Limits, Settings};
-use protocol::link::{MAX_CONNECTIONS, MAX_PENDING};
-use protocol::{ErrorCode, Reply, Request, State, Usage, VERSION, encode_request};
 
 use super::*;
 
@@ -52,7 +52,7 @@ fn state(problems: u64) -> State {
         thumbnails: BTreeMap::new(),
         still_note: None,
         updated_from: None,
-        taskbar: protocol::TaskbarState::default(),
+        taskbar: crate::TaskbarState::default(),
     }
 }
 

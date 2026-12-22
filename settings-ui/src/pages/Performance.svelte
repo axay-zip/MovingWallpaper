@@ -6,8 +6,7 @@
   let { bridge, core, onstate }: { bridge: Bridge; core: State; onstate: (s: State) => void } = $props()
 
   const editor = new SettingsEditor(() => bridge, () => core, (state) => onstate(state))
-  const mac = $derived(core.system === 'mac')
-  const example = $derived(mac ? 'Chess' : 'game.exe')
+  const example = $derived({ windows: 'game.exe', mac: 'Chess', linux: 'firefox' }[core.system])
   let program = $state('')
   let wrong = $state('')
 
@@ -20,8 +19,8 @@
       wrong = `Enter just the program name, such as ${example}, not where it is.`
       return
     }
-    if (mac) name = name.replace(/\.app$/, '')
-    else if (!name.endsWith('.exe')) name += '.exe'
+    if (core.system === 'mac') name = name.replace(/\.app$/, '')
+    else if (core.system === 'windows' && !name.endsWith('.exe')) name += '.exe'
     wrong = ''
     program = ''
     if (!editor.s.always_pause_for.includes(name)) void editor.set('always_pause_for', [...editor.s.always_pause_for, name])
@@ -32,11 +31,11 @@
     ['balanced', 'Balanced', 'Up to 30 pictures a second. Smooth for most videos.'],
     ['smooth', 'Smooth', "Up to the video's own rate, never above the display's."],
   ]
-  const rules: ['pause_full_screen' | 'pause_any_app' | 'pause_on_battery', string, string][] = [
+  const rules: ['pause_full_screen' | 'pause_any_app' | 'pause_on_battery', string, string][] = $derived([
     ['pause_full_screen', 'Pause when an app is full screen', 'Also when windows cover the whole desktop.'],
-    ['pause_any_app', 'Pause when any app is open', 'Any window that is not minimised. This window does not count.'],
+    ['pause_any_app', 'Pause when any app is open', `Any window that is ${core.system === 'linux' ? 'on a workspace in view' : 'not minimised'}. This window does not count.`],
     ['pause_on_battery', 'Pause on battery', 'Only on laptops and tablets.'],
-  ]
+  ])
 </script>
 
 <div class="page-body">
@@ -60,7 +59,11 @@
         <span><span class="label">{label}</span><span class="note">{note}</span></span>
       </label>
     {/each}
-    <p class="note">It always pauses while the computer is locked, the screen is off, or someone uses it remotely.</p>
+    <p class="note">
+      {core.system === 'linux'
+        ? 'It always pauses while the computer is locked or the screen is off.'
+        : 'It always pauses while the computer is locked, the screen is off, or someone uses it remotely.'}
+    </p>
   </fieldset>
 
   <div class="group">
@@ -84,6 +87,12 @@
       </label>
       <button type="submit">Add</button>
     </form>
+    {#if core.system === 'linux'}
+      <p class="note">
+        This is the name your desktop has for the program, its app ID or class. <code>swaymsg -t get_tree</code> lists
+        them in Sway, <code>hyprctl clients</code> in Hyprland.
+      </p>
+    {/if}
     {#if wrong}<p class="problem" role="alert">{wrong}</p>{/if}
   </div>
 

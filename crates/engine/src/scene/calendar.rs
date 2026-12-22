@@ -14,7 +14,8 @@ pub struct Month {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
-    /// ISO week number of the row (by its first day in this month).
+    /// ISO week number of the row: that of its Thursday, whichever day it
+    /// starts with.
     pub week: u8,
     /// Day numbers; `None` before the first and after the last day.
     pub days: [Option<u8>; 7],
@@ -77,6 +78,30 @@ pub fn iso_week(year: i32, month: u8, day: u8) -> u8 {
     }
 }
 
+/// The week of a day counted from the start of a month, which may lie up to a
+/// week outside it.
+fn week_of(year: i32, month: u8, day: i32) -> u8 {
+    let length = i32::from(days_in_month(year, month));
+    let (year, month, day) = if day < 1 {
+        let (year, month) = if month == 1 {
+            (year - 1, 12)
+        } else {
+            (year, month - 1)
+        };
+        (year, month, day + i32::from(days_in_month(year, month)))
+    } else if day > length {
+        let (year, month) = if month == 12 {
+            (year + 1, 1)
+        } else {
+            (year, month + 1)
+        };
+        (year, month, day - length)
+    } else {
+        (year, month, day)
+    };
+    iso_week(year, month, day as u8)
+}
+
 /// The month of `t`, its weeks starting on `first_day_of_week` (0 Monday).
 pub fn month(t: &LocalTime, first_day_of_week: u8) -> Month {
     let first_column = first_day_of_week % 7;
@@ -96,9 +121,9 @@ pub fn month(t: &LocalTime, first_day_of_week: u8) -> Month {
                     }
                 }
             }
-            let first = days.iter().flatten().next().copied().unwrap_or(1);
+            let thursday = (r as i32) * 7 + i32::from((3 + 7 - first_column) % 7);
             Row {
-                week: iso_week(t.year, t.month, first),
+                week: week_of(t.year, t.month, thursday - offset as i32 + 1),
                 days,
                 today,
             }
@@ -212,5 +237,26 @@ mod tests {
         let m = month(&day(2026, 12, 1), 0);
         assert_eq!(m.rows[0].week, 49);
         assert_eq!(m.rows.last().unwrap().week, 53);
+    }
+
+    #[test]
+    fn week_numbers_when_weeks_start_on_another_day() {
+        let weeks = |year, month_, first| -> Vec<u8> {
+            let m = month(&day(year, month_, 1), first);
+            m.rows.iter().map(|r| r.week).collect()
+        };
+        assert_eq!(weeks(2026, 12, 6), [49, 50, 51, 52, 53]);
+        assert_eq!(weeks(2026, 12, 5), [49, 50, 51, 52, 53]);
+        // The first and last Thursday lie in the months next to it.
+        assert_eq!(weeks(2027, 1, 6), [53, 1, 2, 3, 4, 5]);
+        assert_eq!(weeks(2024, 12, 6), [49, 50, 51, 52, 1]);
+        // No week twice and none left out.
+        for month_ in 1..=12 {
+            for first in 0..7 {
+                let w = weeks(2025, month_, first);
+                let on = |p: &[u8]| p[1] == p[0] + 1 || p[1] == 1;
+                assert!(w.windows(2).all(on), "{month_} {first}: {w:?}");
+            }
+        }
     }
 }

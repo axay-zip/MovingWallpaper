@@ -1,11 +1,12 @@
 //! What the app needs from macOS. Conversions and rules are kept out of the
 //! system calls and build everywhere, so they are tested on any computer.
 
-#[cfg(unix)]
-pub mod channel;
 pub mod geometry;
 pub mod rules;
 pub mod watch;
+
+#[cfg(target_os = "macos")]
+pub use protocol::socket as channel;
 
 #[cfg(target_os = "macos")]
 pub mod app;

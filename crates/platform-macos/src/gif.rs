@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use block2::RcBlock;
 use engine::Fit;
-use engine::gif::{Reader, Result, Shown};
+use engine::gif::{Reader, Result, Shown, next_due};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -24,7 +24,7 @@ use objc2_quartz_core::{
 };
 
 use crate::desktop::Surface;
-use crate::rules::{Gravity, VideoEvent, gravity, next_due};
+use crate::rules::{Gravity, VideoEvent, gravity};
 
 /// A picture of its own, so the reader can go on with its memory.
 pub(crate) fn image(size: (u32, u32), bgra: &[u8]) -> Option<CFRetained<CGImage>> {
@@ -77,28 +77,6 @@ struct Inner {
 /// One GIF on any number of displays. Dropping it frees its memory.
 pub struct Gif {
     inner: Rc<Inner>,
-}
-
-/// The next frame, from the start again after the last one. A file whose
-/// every pass is empty is a failure of the reader.
-fn next_frame(reader: &mut Reader) -> Result<Shown> {
-    loop {
-        if let Some(shown) = reader.next()? {
-            return Ok(shown);
-        }
-        reader.rewind()?;
-    }
-}
-
-/// The frame that is up at `at`, or the first one if the file is shorter.
-fn frame_at(reader: &mut Reader, at: i64) -> Result<Shown> {
-    while let Some(shown) = reader.next()? {
-        if shown.time.saturating_add(shown.length) > at {
-            return Ok(shown);
-        }
-    }
-    reader.rewind()?;
-    next_frame(reader)
 }
 
 fn set_gravity(layer: &CALayer, fit: Fit) {
@@ -168,7 +146,7 @@ impl Inner {
     fn step(self: &Rc<Self>, due: f64) {
         let result = {
             let mut playing = self.playing.borrow_mut();
-            let result = next_frame(&mut playing.reader);
+            let result = playing.reader.next_looped();
             if let Ok(shown) = result {
                 playing.shown = shown;
                 playing.due = due;
@@ -198,7 +176,7 @@ impl Gif {
         tell: impl Fn(VideoEvent) + 'static,
     ) -> Result<Gif> {
         let mut reader = Reader::open(path)?;
-        let shown = frame_at(&mut reader, at)?;
+        let shown = reader.frame_at(at)?;
         let gif = Gif {
             inner: Rc::new(Inner {
                 clock: Instant::now(),

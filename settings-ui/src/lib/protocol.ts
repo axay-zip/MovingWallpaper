@@ -144,7 +144,7 @@ export interface Limits {
 }
 
 /** Which system the app runs on. */
-export type System = 'windows' | 'mac'
+export type System = 'windows' | 'mac' | 'linux'
 
 export interface State {
   system: System
