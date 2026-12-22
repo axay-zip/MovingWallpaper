@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/engine",
     "crates/protocol",
+    "crates/platform-linux",
     "crates/platform-macos",
     "crates/platform-windows",
     "crates/core-app",
@@ -21,6 +22,7 @@ publish = false
 [workspace.dependencies]
 engine = { path = "crates/engine" }
 protocol = { path = "crates/protocol" }
+platform-linux = { path = "crates/platform-linux" }
 platform-macos = { path = "crates/platform-macos" }
 platform-windows = { path = "crates/platform-windows" }
 windows = { version = "=0.101.0" }
@@ -48,6 +50,9 @@ tray-icon = "=0.28.0"
 tracing = "=0.1.45"
 tracing-subscriber = "=0.3.24"
 tempfile = "=3.27.0"
+wayland-client = "=0.31.15"
+wayland-protocols = { version = "=0.32.13", features = ["client", "staging", "unstable"] }
+wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
 
 [profile.release]
 opt-level = "s"
