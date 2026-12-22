@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use engine::Display;
@@ -11,7 +10,6 @@ use engine::estimate::{self, Limits, Screen};
 use engine::fit::Shape;
 use engine::library::Wallpaper;
 use engine::pause::{AppWindow, Area, Computer};
-use engine::scene::Scene;
 use engine::scene::show::{SceneSetup, picture_size};
 use engine::settings::{Quality, Settings};
 use engine::taskbar::{Appearance, Command, Special};
@@ -31,10 +29,8 @@ use protocol::{Inspection, Push, State, Usage};
 
 use super::{News, post};
 use crate::controller::{Key, Platform, Play};
-use crate::shared::{
-    THUMBNAIL_SIDE, Thumbnails, default_name, default_twin, scene_id, scene_inspection,
-    thumbnail_setup, tidy_thumbnails,
-};
+use crate::shared::{THUMBNAIL_SIDE, default_name, default_twin, scene_id, scene_inspection};
+use crate::unix::{Job, Thumbnailer};
 
 /// How often a starting video is looked at.
 const START_LOOK_MS: u64 = 100;
@@ -81,11 +77,7 @@ pub struct Real {
     pub watcher: Option<Watcher>,
     background: Background<MacBackend>,
     still_count: u64,
-    thumbnail_list: Thumbnails,
-    /// Thumbnails waiting to be made: media file, picture file.
-    thumbnail_queue: Arc<Mutex<Vec<(PathBuf, PathBuf)>>>,
-    /// The scenes of the library by id, for their pictures.
-    scenes: Arc<Mutex<BTreeMap<u64, Scene>>>,
+    thumbnailer: Thumbnailer,
     server: Option<Server>,
     /// The settings window's process.
     window: Option<u32>,
@@ -104,9 +96,7 @@ impl Real {
             sessions: BTreeMap::new(),
             watcher: None,
             still_count: 0,
-            thumbnail_list: BTreeMap::new(),
-            thumbnail_queue: Arc::default(),
-            scenes: Arc::default(),
+            thumbnailer: Thumbnailer::default(),
             server,
             window: None,
         }
@@ -205,7 +195,7 @@ impl Real {
 
     /// What a still of a scene entry is drawn from, at a display's size.
     fn scene_still(&self, media: &Path, display: &str) -> Option<SceneSetup> {
-        let scene = *self.scenes.lock().unwrap().get(&scene_id(media)?)?;
+        let scene = self.thumbnailer.scene(media)?;
         let size = self
             .display(display)
             .map_or((1920, 1080), |d| pixels(d.area, d.scale));
@@ -275,51 +265,6 @@ impl Real {
         }
     }
 
-    /// Makes the queued thumbnails one after another, then ends.
-    fn start_thumbnail_worker(&self) {
-        let (queue, scenes) = (self.thumbnail_queue.clone(), self.scenes.clone());
-        let spawned = std::thread::Builder::new()
-            .name("thumbnails".into())
-            .spawn(move || {
-                loop {
-                    let Some((media, out)) = queue.lock().unwrap().first().cloned() else {
-                        return;
-                    };
-                    let scene =
-                        scene_id(&media).and_then(|id| scenes.lock().unwrap().get(&id).copied());
-                    // Written beside, then renamed: the window never sees half a picture.
-                    let part = out.with_extension("part");
-                    let made = match scene {
-                        Some(scene) => still::make_scene_picture(
-                            thumbnail_setup(scene, theme::dark()),
-                            &part,
-                            THUMBNAIL_SIDE,
-                        ),
-                        None => still::make_thumbnail(&media, &part, THUMBNAIL_SIDE),
-                    };
-                    match made {
-                        Ok(()) => {
-                            let _ = std::fs::rename(&part, &out);
-                        }
-                        Err(why) => tracing::warn!("no thumbnail: {why}"),
-                    }
-                    let _ = std::fs::remove_file(&part);
-                    let mut waiting = queue.lock().unwrap();
-                    waiting.retain(|(_, o)| *o != out);
-                    let more = !waiting.is_empty();
-                    drop(waiting);
-                    post(News::Thumbnails);
-                    if !more {
-                        return;
-                    }
-                }
-            });
-        if let Err(e) = spawned {
-            tracing::warn!("cannot start making thumbnails: {e}");
-            self.thumbnail_queue.lock().unwrap().clear();
-        }
-    }
-
     /// Restores the own background; used on quitting and by hand.
     pub fn restore_now(&mut self) {
         if let Err(e) = self.background.restore() {
@@ -342,6 +287,13 @@ fn plan_look(mtm: MainThreadMarker, key: Key, session: &mut Session, wait: u64) 
     session.next_look = Some(Timer::once(mtm, wait, move |mtm| {
         super::handle(mtm, News::Look(key));
     }));
+}
+
+fn thumbnail(job: &Job, out: &Path) -> Result<(), String> {
+    match job.scene {
+        Some(setup) => still::make_scene_picture(setup, out, THUMBNAIL_SIDE),
+        None => still::make_thumbnail(&job.media, out, THUMBNAIL_SIDE),
+    }
 }
 
 fn options(play: &Play) -> VideoOptions {
@@ -653,35 +605,13 @@ impl Platform for Real {
 
     fn make_thumbnails(&mut self, library: &[Wallpaper]) {
         let folder = self.places.cache.join("thumbnails");
-        if std::fs::create_dir_all(&folder).is_err() {
-            tracing::warn!("the folder for thumbnails cannot be made");
-            return;
-        }
-        *self.scenes.lock().unwrap() = library
-            .iter()
-            .filter_map(|w| Some((w.id, w.scene()?)))
-            .collect();
-        self.thumbnail_list = tidy_thumbnails(&folder, library, theme::dark());
-        let all = self.thumbnail_list.values();
-        let missing: Vec<_> = all.filter(|(_, t)| !t.is_file()).cloned().collect();
-        if missing.is_empty() {
-            return;
-        }
-        let mut queue = self.thumbnail_queue.lock().unwrap();
-        let start = queue.is_empty();
-        queue.extend(missing);
-        drop(queue);
-        if start {
-            self.start_thumbnail_worker();
-        }
+        let tell = || post(News::Thumbnails);
+        self.thumbnailer
+            .update(&folder, library, theme::dark(), thumbnail, tell);
     }
 
     fn thumbnails(&self) -> BTreeMap<u64, String> {
-        self.thumbnail_list
-            .iter()
-            .filter(|(_, (_, thumb))| thumb.is_file())
-            .map(|(id, (_, thumb))| (*id, thumb.to_string_lossy().into_owned()))
-            .collect()
+        self.thumbnailer.ready()
     }
 
     fn set_same_everywhere(&mut self, on: bool) {

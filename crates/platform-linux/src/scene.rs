@@ -9,12 +9,13 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use engine::Fit;
 use engine::scene::Scene;
 use engine::scene::art::Op;
 use engine::scene::show::{SceneSetup, Show};
 
 use crate::gl::Gl;
-use crate::wayland::{Mouse, Problem, Wayland};
+use crate::wayland::{Mouse, Picture, Problem, Wayland};
 use crate::{Targets, VideoEvent};
 use draw::Painter;
 use world::RealWorld;
@@ -164,6 +165,21 @@ impl ScenePlayer {
         self.on = on;
         let result = self.draw_now(w);
         self.told(result)
+    }
+
+    /// Leaves the picture it shows on a display, in plain memory, so that this
+    /// player and OpenGL can be freed.
+    pub fn leave_picture(&mut self, w: &mut Wayland, display: &str) -> Result<(), String> {
+        let size = self.show.size();
+        let pixels = self.painter.read(size)?;
+        let picture = Picture {
+            buffer: w.pixels(size, &pixels).map_err(|p| p.to_string())?,
+            size,
+            fit: Fit::Fill,
+            span: self.on.span,
+        };
+        w.show(display, picture).map_err(|p| p.to_string())?;
+        Ok(())
     }
 
     /// Stops on the picture it shows.

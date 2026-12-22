@@ -2,6 +2,7 @@
 // Not every test uses all of it.
 #![allow(dead_code)]
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -21,7 +22,12 @@ pub struct Sway {
 
 impl Sway {
     pub fn start() -> Sway {
-        let folder = tempfile::tempdir().unwrap();
+        // As private as a real one.
+        let mode = std::fs::Permissions::from_mode(0o700);
+        let folder = tempfile::Builder::new()
+            .permissions(mode)
+            .tempdir()
+            .unwrap();
         let config = folder.path().join("config");
         let text = "output HEADLESS-1 resolution 800x600 position 0 0\n\
                     output HEADLESS-2 resolution 640x480 position 800 0\n\

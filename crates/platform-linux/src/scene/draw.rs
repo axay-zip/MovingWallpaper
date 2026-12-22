@@ -97,6 +97,11 @@ impl Painter {
         front: &Front,
     ) -> Result<Vec<u8>, String> {
         self.prepare(size, back, front)?;
+        self.read(size)
+    }
+
+    /// What was prepared last, as plain pixels, blue first.
+    pub fn read(&self, size: (u32, u32)) -> Result<Vec<u8>, String> {
         let c = self.gl.current()?;
         let (w, h) = (size.0 as i32, size.1 as i32);
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];

@@ -151,6 +151,12 @@ impl Buses {
         })
     }
 
+    /// Whether an answer is still to come.
+    pub fn waits(&self) -> bool {
+        let mut open = [&self.system, &self.session].into_iter().flatten();
+        open.any(|bus| !bus.asked.is_empty())
+    }
+
     pub fn ask_power(&mut self) {
         if let Some(bus) = &mut self.system {
             bus.ask(Ask::LoginPower);

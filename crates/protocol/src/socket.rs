@@ -4,7 +4,7 @@
 //! The folder is checked, the socket has mode 0600, and both ends ask the
 //! system which user is on the other. A lock file held by the core keeps a
 //! second one from taking the name, and tells a socket that was left behind
-//! from one in use. The rules of the talk itself are in `protocol::link`.
+//! from one in use. The rules of the talk itself are in `link`.
 
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
@@ -18,9 +18,9 @@ use std::sync::mpsc::Receiver;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use protocol::Push;
-pub use protocol::link::{Client, ClientError, Incoming, PushReceiver, Responder};
-use protocol::link::{Hub, MAX_OPEN, Stream};
+use crate::Push;
+pub use crate::link::{Client, ClientError, Incoming, PushReceiver, Responder};
+use crate::link::{Hub, MAX_OPEN, Stream};
 
 /// The socket of the app named `app`, in this user's own temporary folder.
 pub fn channel_path(app: &str) -> io::Result<PathBuf> {

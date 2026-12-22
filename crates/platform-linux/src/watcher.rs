@@ -69,6 +69,11 @@ impl Watcher {
         times.chain(w.unseen_wait()).min()
     }
 
+    /// Whether everything asked at the start has been answered.
+    pub fn is_ready(&self) -> bool {
+        self.next_look.is_none_or(|t| t > self.looked) && !self.buses.waits()
+    }
+
     fn look_soon(&mut self) {
         let soon = (Instant::now() + GATHER).max(self.looked + BETWEEN);
         self.next_look = Some(self.next_look.map_or(soon, |t| t.min(soon)));

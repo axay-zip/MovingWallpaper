@@ -371,6 +371,11 @@ impl Wayland {
         self.flush()
     }
 
+    /// Whether the desktop ended the connection because of a mistake here.
+    pub fn is_thrown_out(&self) -> bool {
+        self.connection.protocol_error().is_some()
+    }
+
     /// Readable when [`Wayland::read`] has something to do.
     pub fn fd(&self) -> BorrowedFd<'_> {
         self.connection.as_fd()
