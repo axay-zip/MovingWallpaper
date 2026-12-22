@@ -54,8 +54,9 @@ jobs:
         run: npx --yes license-checker-rseidelsohn@5.0.1 --production --excludePrivatePackages --onlyAllow "MIT;ISC;Apache-2.0;BSD-2-Clause;BSD-3-Clause;0BSD;Zlib;Unicode-3.0;Unlicense;MPL-2.0;Apache-2.0 OR MIT;MIT OR Apache-2.0"
 
   mac:
-    # A fixed version: `macos-latest` often got no machine at all.
-    runs-on: macos-15
+    # An Intel Mac: GitHub is short of the others, which `macos-latest` and
+    # `macos-15` ask for, and cancels the job when it finds none.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
