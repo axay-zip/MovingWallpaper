@@ -5,6 +5,8 @@
 //! same id. A push has no id. Id 0 never belongs to a request: an error with
 //! id 0 answers a line whose id could not be read.
 
+pub mod link;
+
 use engine::pause::Reason;
 use engine::settings::{Quality, Spread, Theme};
 use engine::taskbar::{Method, TaskbarSettings};

@@ -14,7 +14,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use engine::settings::Theme;
-use platform_windows::pipe::{Client, ClientError, PushReceiver, pipe_name};
+use platform_windows::pipe::{Client, ClientError, PushReceiver, connect, pipe_name};
 use protocol::{Push, Reply, Request};
 use tauri::webview::PageLoadEvent;
 use tauri::window::Color;
@@ -134,7 +134,7 @@ impl Link {
     fn connected(&self, app: &AppHandle) -> Option<std::sync::MutexGuard<'_, Option<Client>>> {
         let mut client = self.client.lock().unwrap_or_else(|e| e.into_inner());
         if client.is_none() {
-            let (c, pushes) = Client::connect(self.pipe.as_deref()?, CONNECT, &self.core).ok()?;
+            let (c, pushes) = connect(self.pipe.as_deref()?, CONNECT, &self.core).ok()?;
             forward_pushes(app.clone(), pushes);
             *client = Some(c);
         }

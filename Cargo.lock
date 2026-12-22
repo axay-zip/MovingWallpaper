@@ -2378,6 +2378,7 @@ dependencies = [
  "protocol",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 
@@ -2468,6 +2469,7 @@ dependencies = [
  "engine",
  "serde",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]

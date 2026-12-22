@@ -10,7 +10,7 @@ use crate::controller::{Controller, Launch, Platform, Played};
 use crate::crash_guard::{CrashGuard, Start};
 use engine::explorer::Watchdog;
 use engine::settings::{Loaded, Settings};
-use platform_windows::pipe::{Client, Incoming, Server, pipe_name};
+use platform_windows::pipe::{Incoming, Server, connect, pipe_name};
 use platform_windows::shell::{self, ProcessWatch};
 use platform_windows::watcher::{self, Event, Watcher};
 use platform_windows::{AttachError, AttachRetry, DesktopLayer, SessionEvent};
@@ -272,7 +272,7 @@ fn places(name: &str) -> Option<Places> {
 }
 
 fn ask_running_copy(pipe: &str, exe: &std::path::Path, request: Request) {
-    match Client::connect(pipe, Duration::from_secs(3), exe) {
+    match connect(pipe, Duration::from_secs(3), exe) {
         Ok((client, _pushes)) => {
             if let Err(e) = client.request(request, Duration::from_secs(10)) {
                 tracing::warn!("the running copy did not answer: {e:?}");

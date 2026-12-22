@@ -3,8 +3,10 @@
 
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use protocol::link::Stream;
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, SE_KERNEL_OBJECT, SetSecurityInfo,
@@ -145,6 +147,49 @@ impl Io {
             data = &data[done as usize..];
         }
         Ok(())
+    }
+}
+
+/// One end of a connected pipe.
+pub struct PipeStream {
+    pipe: Arc<Handle>,
+    stop: Handle,
+    reading: Io,
+    writing: Io,
+}
+
+impl PipeStream {
+    pub fn new(pipe: Arc<Handle>) -> io::Result<PipeStream> {
+        Ok(PipeStream {
+            pipe,
+            stop: new_event()?,
+            reading: Io::new()?,
+            writing: Io::new()?,
+        })
+    }
+}
+
+fn milliseconds(within: Duration) -> u32 {
+    u32::try_from(within.as_millis()).unwrap_or(INFINITE - 1)
+}
+
+impl Stream for PipeStream {
+    fn read(&self, buf: &mut [u8], within: Option<Duration>) -> io::Result<usize> {
+        let ms = within.map_or(INFINITE, milliseconds);
+        self.reading.read(self.pipe.0, buf, self.stop.0, ms)
+    }
+
+    fn write_all(&self, bytes: &[u8], within: Duration) -> io::Result<()> {
+        let ms = milliseconds(within);
+        self.writing.write_all(self.pipe.0, bytes, self.stop.0, ms)
+    }
+
+    fn stop(&self) {
+        set(&self.stop);
+    }
+
+    fn gone(&self, e: &io::Error) -> bool {
+        gone(e)
     }
 }
 

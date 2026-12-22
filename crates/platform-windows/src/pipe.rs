@@ -15,12 +15,10 @@ mod server;
 mod tests;
 mod win;
 
-pub use client::{Client, ClientError, PUSH_QUEUE, PushReceiver};
-pub use server::{Incoming, Responder, Server};
+pub use client::connect;
+pub use protocol::link::{
+    Client, ClientError, Incoming, MAX_CONNECTIONS, MAX_PENDING, PUSH_QUEUE, PushReceiver,
+    Responder,
+};
+pub use server::Server;
 pub use win::{Handle, Io, current_user_sid, pipe_name};
-
-/// Most connections that have said hello, at one time.
-pub const MAX_CONNECTIONS: usize = 4;
-/// Most connections that have not said hello yet. Each is closed after three
-/// seconds if it still has not.
-pub const MAX_PENDING: usize = 8;

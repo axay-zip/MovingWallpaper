@@ -1,16 +1,12 @@
 //! The core's end of the pipe.
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
 
-use protocol::{
-    ErrorCode, Line, LineSplitter, Push, Reply, Request, VERSION, decode_request, encode_push,
-    encode_reply,
-};
+use protocol::Push;
+use protocol::link::{Hub, Incoming, MAX_OPEN};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Pipes::*;
@@ -18,112 +14,15 @@ use windows::Win32::System::Threading::*;
 use windows::core::HSTRING;
 
 use super::win::*;
-use super::{MAX_CONNECTIONS, MAX_PENDING};
 
 /// Instances of the pipe, made once and used again after each connection. No
 /// more can ever exist, so no other program can add one.
-const SLOTS: usize = MAX_CONNECTIONS + MAX_PENDING;
-/// Lines waiting to be written to one client. A client that lets this fill up
-/// is not reading and is disconnected.
-const OUTBOX_LINES: usize = 32;
-/// How long one line may take to write to a client.
-const WRITE_TIMEOUT_MS: u32 = 2000;
-/// A connection that has not said a valid hello by then is closed.
-const HELLO_WITHIN: Duration = Duration::from_secs(3);
-
-/// One connected client, as the server sees it.
-struct Conn {
-    id: u64,
-    stop: Handle,
-    started: Instant,
-    outbox: Mutex<Option<SyncSender<Vec<u8>>>>,
-    dead: AtomicBool,
-    hello: AtomicBool,
-    /// It has asked for the state, as a settings window does when it starts.
-    /// A second copy of the app that only asks for something never does.
-    follows: AtomicBool,
-    /// A request of this connection is with the core.
-    in_progress: AtomicBool,
-}
-
-impl Conn {
-    /// Ends the connection. Safe to call again.
-    fn kill(&self) {
-        self.dead.store(true, Ordering::SeqCst);
-        set(&self.stop);
-        // The writer thread ends when its queue has no sender left.
-        self.outbox.lock().unwrap().take();
-    }
-
-    /// Queues a line. Never waits: a full queue means the client is not
-    /// reading, and it is disconnected.
-    fn send(&self, line: Vec<u8>) -> bool {
-        if self.dead.load(Ordering::SeqCst) {
-            return false;
-        }
-        let queued = match self.outbox.lock().unwrap().as_ref() {
-            Some(outbox) => outbox.try_send(line),
-            None => return false,
-        };
-        match queued {
-            Ok(()) => true,
-            Err(TrySendError::Full(_)) => {
-                tracing::warn!("pipe client {} does not read; disconnecting it", self.id);
-                self.kill();
-                false
-            }
-            Err(TrySendError::Disconnected(_)) => false,
-        }
-    }
-
-    /// Lets the writer finish what is queued, then ends it. The connection
-    /// closes after the last line.
-    fn close_after_queue(&self) {
-        self.outbox.lock().unwrap().take();
-    }
-
-    fn alive(&self) -> bool {
-        !self.dead.load(Ordering::SeqCst)
-    }
-
-    fn said_hello(&self) -> bool {
-        self.hello.load(Ordering::SeqCst)
-    }
-}
-
-/// A way to answer one request. Dropping it unanswered frees the connection
-/// for its next request.
-pub struct Responder {
-    conn: Arc<Conn>,
-    id: u64,
-}
-
-impl Responder {
-    /// False when the client has gone or is not reading.
-    pub fn reply(self, reply: Reply) -> bool {
-        self.conn.in_progress.store(false, Ordering::SeqCst);
-        self.conn.send(encode_reply(self.id, &reply))
-    }
-}
-
-impl Drop for Responder {
-    fn drop(&mut self) {
-        self.conn.in_progress.store(false, Ordering::SeqCst);
-    }
-}
-
-/// A request that passed the checks, for the core to handle.
-pub struct Incoming {
-    pub conn: u64,
-    pub request: Request,
-    pub responder: Responder,
-}
-
+const SLOTS: usize = MAX_OPEN;
 struct ServerShared {
     shutdown: Handle,
     /// Set when a connection ends, so its instance is used again at once.
     wake: Handle,
-    conns: Mutex<Vec<Arc<Conn>>>,
+    hub: Hub,
 }
 
 /// The core's end. Runs on its own thread and never waits for a client.
@@ -164,16 +63,16 @@ impl Server {
             .into_iter()
             .map(Slot::new)
             .collect::<io::Result<Vec<_>>>()?;
+        let (hub, rx) = Hub::new();
         let shared = Arc::new(ServerShared {
             shutdown: new_event()?,
             wake: new_event()?,
-            conns: Mutex::new(Vec::new()),
+            hub,
         });
-        let (tx, rx) = mpsc::sync_channel(SLOTS);
         let worker = shared.clone();
         let thread = std::thread::Builder::new()
             .name("pipe-server".into())
-            .spawn(move || accept_loop(worker, slots, tx))?;
+            .spawn(move || accept_loop(worker, slots))?;
         Ok((
             Server {
                 shared,
@@ -186,12 +85,7 @@ impl Server {
     /// Sends to every client that has said hello. A client that does not keep
     /// up is disconnected instead of waited for.
     pub fn push(&self, push: &Push) {
-        let line = encode_push(push);
-        for conn in self.shared.conns.lock().unwrap().iter() {
-            if conn.said_hello() {
-                conn.send(line.clone());
-            }
-        }
+        self.shared.hub.push(push);
     }
 
     /// False once the server has stopped for a reason of its own. The core
@@ -202,20 +96,12 @@ impl Server {
 
     /// Clients that have said hello.
     pub fn connections(&self) -> usize {
-        let conns = self.shared.conns.lock().unwrap();
-        conns.iter().filter(|c| c.alive() && c.said_hello()).count()
+        self.shared.hub.connections()
     }
 
-    /// Settings windows: clients that have asked for the state. A second
-    /// copy of the app asking to open a window is not one.
+    /// Settings windows: clients that have asked for the state.
     pub fn windows(&self) -> usize {
-        let conns = self.shared.conns.lock().unwrap();
-        let follows = |c: &&Arc<Conn>| c.follows.load(Ordering::SeqCst);
-        conns
-            .iter()
-            .filter(|c| c.alive() && c.said_hello())
-            .filter(follows)
-            .count()
+        self.shared.hub.windows()
     }
 }
 
@@ -333,8 +219,7 @@ impl Slot {
     }
 }
 
-fn accept_loop(shared: Arc<ServerShared>, mut slots: Vec<Slot>, inbox: SyncSender<Incoming>) {
-    let mut next_id = 0u64;
+fn accept_loop(shared: Arc<ServerShared>, mut slots: Vec<Slot>) {
     slots.iter_mut().for_each(|s| s.listen(false));
     loop {
         for slot in slots.iter_mut() {
@@ -348,11 +233,9 @@ fn accept_loop(shared: Arc<ServerShared>, mut slots: Vec<Slot>, inbox: SyncSende
         for slot in slots.iter_mut().filter(|s| s.state == State::Retry) {
             slot.listen(true);
         }
-        shared.conns.lock().unwrap().retain(|c| c.alive());
         for slot in slots.iter_mut() {
             if slot.state == State::Ready {
-                next_id += 1;
-                admit(&shared, &inbox, slot, next_id);
+                admit(&shared, slot);
             }
         }
         if slots.iter().all(|s| s.state == State::Broken) {
@@ -387,9 +270,7 @@ fn accept_loop(shared: Arc<ServerShared>, mut slots: Vec<Slot>, inbox: SyncSende
         }
     }
     // Shutting down: end every connection and wait for its threads.
-    for conn in shared.conns.lock().unwrap().iter() {
-        conn.kill();
-    }
+    shared.hub.close();
     for slot in slots.iter_mut() {
         slot.cancel();
         if let Some(w) = slot.worker.take() {
@@ -398,9 +279,9 @@ fn accept_loop(shared: Arc<ServerShared>, mut slots: Vec<Slot>, inbox: SyncSende
     }
 }
 
-/// Checks a new client and starts its threads, or turns it away and makes the
+/// Checks a new client and starts its thread, or turns it away and makes the
 /// instance ready for the next.
-fn admit(shared: &Arc<ServerShared>, inbox: &SyncSender<Incoming>, slot: &mut Slot, id: u64) {
+fn admit(shared: &Arc<ServerShared>, slot: &mut Slot) {
     let mut pid = 0u32;
     let known = unsafe { GetNamedPipeClientProcessId(slot.pipe.0, &mut pid) }.is_ok();
     // A first look from the process id; the connection itself is checked
@@ -409,38 +290,21 @@ fn admit(shared: &Arc<ServerShared>, inbox: &SyncSender<Incoming>, slot: &mut Sl
         tracing::warn!("a pipe client of another user, or of lower integrity, was refused");
         return slot.listen(true);
     }
-    let waiting = shared
-        .conns
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|c| c.alive() && !c.said_hello())
-        .count();
-    if waiting >= MAX_PENDING {
-        tracing::warn!("too many pipe clients are waiting to say hello");
-        return slot.listen(true);
-    }
-    let Ok(stop) = new_event() else {
+    let Ok(stream) = PipeStream::new(slot.pipe.clone()) else {
         return slot.listen(true);
     };
-    let (out_tx, out_rx) = mpsc::sync_channel(OUTBOX_LINES);
-    let conn = Arc::new(Conn {
-        id,
-        stop,
-        started: Instant::now(),
-        outbox: Mutex::new(Some(out_tx)),
-        dead: AtomicBool::new(false),
-        hello: AtomicBool::new(false),
-        follows: AtomicBool::new(false),
-        in_progress: AtomicBool::new(false),
-    });
-    shared.conns.lock().unwrap().push(conn.clone());
-    let (inbox, pipe, owner) = (inbox.clone(), slot.pipe.clone(), shared.clone());
+    let Some(admitted) = shared.hub.admit(Box::new(stream)) else {
+        return slot.listen(true);
+    };
+    let (pipe, owner) = (slot.pipe.clone(), shared.clone());
     let spawned = std::thread::Builder::new()
         .name("pipe-connection".into())
         .spawn(move || {
-            serve_connection(&owner, &conn, &pipe, out_rx, &inbox);
-            conn.kill();
+            let trusted = || match (client_who(pipe.0), current_who()) {
+                (Ok(who), Ok(ours)) => who.is_at_least_us(&ours),
+                _ => false,
+            };
+            owner.hub.serve(admitted, trusted);
             set(&owner.wake);
         });
     match spawned {
@@ -450,205 +314,7 @@ fn admit(shared: &Arc<ServerShared>, inbox: &SyncSender<Incoming>, slot: &mut Sl
         }
         Err(e) => {
             tracing::error!("pipe connection thread failed: {e}");
-            shared.conns.lock().unwrap().retain(|c| c.id != id);
             slot.listen(true);
         }
-    }
-}
-
-fn serve_connection(
-    shared: &ServerShared,
-    conn: &Arc<Conn>,
-    pipe: &Arc<Handle>,
-    outbox: Receiver<Vec<u8>>,
-    inbox: &SyncSender<Incoming>,
-) {
-    let writer = {
-        let (conn, pipe) = (conn.clone(), pipe.clone());
-        std::thread::Builder::new()
-            .name("pipe-writer".into())
-            .spawn(move || {
-                let Ok(io) = Io::new() else {
-                    conn.kill();
-                    return;
-                };
-                while let Ok(line) = outbox.recv() {
-                    if !conn.alive() {
-                        break;
-                    }
-                    if io
-                        .write_all(pipe.0, &line, conn.stop.0, WRITE_TIMEOUT_MS)
-                        .is_err()
-                    {
-                        conn.kill();
-                        break;
-                    }
-                }
-            })
-    };
-    let Ok(writer) = writer else {
-        tracing::error!("pipe writer thread failed");
-        conn.kill();
-        return;
-    };
-    let (Ok(io), Ok(ours)) = (Io::new(), current_who()) else {
-        conn.kill();
-        let _ = writer.join();
-        return;
-    };
-    let mut splitter = LineSplitter::new();
-    let mut buf = vec![0u8; 16 * 1024];
-    let mut lines = Vec::new();
-    let mut checked = false;
-    let mut closing = false;
-    'read: loop {
-        // Until it has said hello, a client has a fixed time in all, however
-        // slowly it sends.
-        let wait = if conn.said_hello() {
-            INFINITE
-        } else {
-            let left = HELLO_WITHIN.saturating_sub(conn.started.elapsed());
-            if left.is_zero() {
-                tracing::warn!("a pipe client did not say hello in time");
-                break;
-            }
-            left.as_millis() as u32
-        };
-        match io.read(pipe.0, &mut buf, conn.stop.0, wait) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => splitter.feed(&buf[..n], &mut lines),
-        }
-        if !checked {
-            // Who is really on the other end of this connection.
-            match client_who(pipe.0) {
-                Ok(who) if who.is_at_least_us(&ours) => checked = true,
-                _ => {
-                    tracing::warn!(
-                        "a pipe client of another user, or of lower integrity was refused"
-                    );
-                    break;
-                }
-            }
-        }
-        for line in lines.drain(..) {
-            if !conn.alive() {
-                break 'read;
-            }
-            if handle_line(shared, conn, inbox, line) == Flow::Close {
-                closing = true;
-                break 'read;
-            }
-        }
-    }
-    if closing {
-        // The refusal that was queued is written first.
-        conn.close_after_queue();
-    } else {
-        conn.kill();
-    }
-    let _ = writer.join();
-    conn.kill();
-}
-
-#[derive(PartialEq, Eq)]
-enum Flow {
-    Go,
-    Close,
-}
-
-/// Counts the connection among those that have said hello, unless that is
-/// too many already.
-fn accept_hello(shared: &ServerShared, conn: &Arc<Conn>) -> bool {
-    let conns = shared.conns.lock().unwrap();
-    let said = conns
-        .iter()
-        .filter(|c| c.alive() && c.said_hello() && !Arc::ptr_eq(c, conn))
-        .count();
-    if said >= MAX_CONNECTIONS {
-        return false;
-    }
-    conn.hello.store(true, Ordering::SeqCst);
-    true
-}
-
-fn handle_line(
-    shared: &ServerShared,
-    conn: &Arc<Conn>,
-    inbox: &SyncSender<Incoming>,
-    line: Line,
-) -> Flow {
-    let decoded = match line {
-        Line::TooLong => Err(protocol::RequestError {
-            id: 0,
-            code: ErrorCode::TooLong,
-            message: "That message is too long.".into(),
-        }),
-        Line::Complete(bytes) => decode_request(&bytes),
-    };
-    let answer = |id: u64, reply: Reply| {
-        conn.send(encode_reply(id, &reply));
-        Flow::Go
-    };
-    let (id, request) = match decoded {
-        Ok(pair) => pair,
-        Err(e) => {
-            let (id, reply) = e.into_reply();
-            return answer(id, reply);
-        }
-    };
-    if let Request::Hello { version } = request {
-        if version != VERSION {
-            let message = format!("This program speaks version {VERSION}, not {version}.");
-            return answer(id, Reply::error(ErrorCode::Version, &message));
-        }
-        if conn.said_hello() || accept_hello(shared, conn) {
-            return answer(id, Reply::Done);
-        }
-        let refusal = Reply::error(
-            ErrorCode::TooManyConnections,
-            "Too many windows are connected.",
-        );
-        conn.send(encode_reply(id, &refusal));
-        return Flow::Close;
-    }
-    if !conn.said_hello() {
-        return answer(
-            id,
-            Reply::error(ErrorCode::HelloFirst, "Say hello before anything else."),
-        );
-    }
-    // One request at a time per connection, so a slow core holds at most one
-    // decoded request for each window.
-    if conn.in_progress.swap(true, Ordering::SeqCst) {
-        return answer(
-            id,
-            Reply::error(
-                ErrorCode::Busy,
-                "The app is still working on your last request.",
-            ),
-        );
-    }
-    if request == Request::GetState {
-        conn.follows.store(true, Ordering::SeqCst);
-    }
-    let incoming = Incoming {
-        conn: conn.id,
-        request,
-        responder: Responder {
-            conn: conn.clone(),
-            id,
-        },
-    };
-    match inbox.try_send(incoming) {
-        Ok(()) => Flow::Go,
-        // The returned request drops here, which frees the connection again.
-        Err(TrySendError::Full(_)) => answer(
-            id,
-            Reply::error(ErrorCode::Busy, "The app is busy. Try again."),
-        ),
-        Err(TrySendError::Disconnected(_)) => answer(
-            id,
-            Reply::error(ErrorCode::Internal, "The app is shutting down."),
-        ),
     }
 }

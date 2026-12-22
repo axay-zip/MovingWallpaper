@@ -216,7 +216,7 @@ fn the_name_holds_the_users_sid() {
 fn request_and_reply_find_each_other() {
     let name = test_name();
     let core = Core::start(&name);
-    let (client, _pushes) = Client::connect(&name, 5 * SECOND, &me()).unwrap();
+    let (client, _pushes) = connect(&name, 5 * SECOND, &me()).unwrap();
     let reply = client.request(Request::GetState, 5 * SECOND).unwrap();
     assert_eq!(reply, Reply::State(Box::new(state_with(0))));
     assert_eq!(
@@ -233,7 +233,7 @@ fn request_and_reply_find_each_other() {
 fn requests_from_many_threads_get_their_own_replies() {
     let name = test_name();
     let _core = Core::start(&name);
-    let (client, _pushes) = Client::connect(&name, 5 * SECOND, &me()).unwrap();
+    let (client, _pushes) = connect(&name, 5 * SECOND, &me()).unwrap();
     let client = Arc::new(client);
     let threads: Vec<_> = (0..8)
         .map(|i| {
@@ -297,7 +297,7 @@ fn no_server_is_a_timeout_not_a_hang() {
     // all is a timeout, not a hang.
     let name = test_name();
     let start = Instant::now();
-    let err = Client::connect(&name, Duration::from_millis(300), &me())
+    let err = connect(&name, Duration::from_millis(300), &me())
         .err()
         .unwrap();
     assert_eq!(err.kind(), io::ErrorKind::TimedOut);
@@ -341,7 +341,7 @@ fn rubbish_then_valid_still_works() {
     assert!(matches!(raw.reply(), (11, Reply::State(_))));
     assert_eq!(core.seen.lock().unwrap().len(), 1);
     // Playback-side state is untouched: a second connection is fine too.
-    let (client, _p) = Client::connect(&name, 5 * SECOND, &me()).unwrap();
+    let (client, _p) = connect(&name, 5 * SECOND, &me()).unwrap();
     assert_eq!(
         client.request(Request::Pause(false), 5 * SECOND).unwrap(),
         Reply::Done
@@ -352,8 +352,8 @@ fn rubbish_then_valid_still_works() {
 fn pushes_reach_every_connection_that_said_hello() {
     let name = test_name();
     let core = Core::start(&name);
-    let (_a, pa) = Client::connect(&name, 5 * SECOND, &me()).unwrap();
-    let (_b, pb) = Client::connect(&name, 5 * SECOND, &me()).unwrap();
+    let (_a, pa) = connect(&name, 5 * SECOND, &me()).unwrap();
+    let (_b, pb) = connect(&name, 5 * SECOND, &me()).unwrap();
     let mut silent = Raw::open(&name);
     let push = Push::OptimizeProgress { id: 3, percent: 50 };
     eventually("two connections", || core.server().connections() == 2);
@@ -369,7 +369,7 @@ fn a_client_that_does_not_read_is_disconnected_and_nothing_waits() {
     let core = Core::start(&name);
     let mut stuck = Raw::open(&name);
     stuck.hello();
-    let (good, pushes) = Client::connect(&name, 5 * SECOND, &me()).unwrap();
+    let (good, pushes) = connect(&name, 5 * SECOND, &me()).unwrap();
     eventually("two connections", || core.server().connections() == 2);
     let push = Push::State(Box::new(state_with(60)));
     // Each push is timed alone: a push that waits for the stuck client takes
@@ -401,14 +401,12 @@ fn a_fifth_connection_is_refused() {
     let core = Core::start(&name);
     let mut clients = Vec::new();
     for _ in 0..MAX_CONNECTIONS {
-        clients.push(Client::connect(&name, 5 * SECOND, &me()).unwrap());
+        clients.push(connect(&name, 5 * SECOND, &me()).unwrap());
     }
     eventually("four connections", || {
         core.server().connections() == MAX_CONNECTIONS
     });
-    let err = Client::connect(&name, 3 * SECOND, &me())
-        .err()
-        .expect("refused");
+    let err = connect(&name, 3 * SECOND, &me()).err().expect("refused");
     assert!(
         err.to_string()
             .contains(ErrorCode::TooManyConnections.as_str()),
@@ -418,7 +416,7 @@ fn a_fifth_connection_is_refused() {
     // A place frees up when one leaves.
     clients.pop();
     eventually("three connections", || core.server().connections() == 3);
-    let again = Client::connect(&name, 5 * SECOND, &me()).unwrap();
+    let again = connect(&name, 5 * SECOND, &me()).unwrap();
     assert_eq!(
         again.0.request(Request::Pause(true), 5 * SECOND).unwrap(),
         Reply::Done
@@ -429,10 +427,10 @@ fn a_fifth_connection_is_refused() {
 fn dropping_the_server_closes_everything_within_a_second() {
     let name = test_name();
     let core = Core::start(&name);
-    let (client, _p) = Client::connect(&name, 5 * SECOND, &me()).unwrap();
+    let (client, _p) = connect(&name, 5 * SECOND, &me()).unwrap();
     let mut raw = Raw::open(&name);
     raw.hello();
-    let (_c, _p2) = Client::connect(&name, 5 * SECOND, &me()).unwrap();
+    let (_c, _p2) = connect(&name, 5 * SECOND, &me()).unwrap();
     eventually("three connections", || core.server().connections() == 3);
     let start = Instant::now();
     drop(core);
@@ -448,7 +446,7 @@ fn dropping_the_server_closes_everything_within_a_second() {
 fn a_late_answer_is_ignored_and_the_connection_stays_usable() {
     let name = test_name();
     let (server, rx) = Server::start(&name).unwrap();
-    let (client, _p) = Client::connect(&name, 5 * SECOND, &me()).unwrap();
+    let (client, _p) = connect(&name, 5 * SECOND, &me()).unwrap();
     let err = client
         .request(Request::GetState, Duration::from_millis(200))
         .unwrap_err();
@@ -641,7 +639,7 @@ fn the_user_check_tells_other_accounts_apart() {
 fn child_client() {
     let name = std::env::var("MW_PIPE_TEST_NAME").unwrap();
     let mode = std::env::var("MW_PIPE_TEST_MODE").unwrap();
-    let (client, pushes) = Client::connect(&name, 5 * SECOND, &me()).unwrap();
+    let (client, pushes) = connect(&name, 5 * SECOND, &me()).unwrap();
     if mode == "vanish" {
         // Leave in the middle of a request, without saying goodbye.
         let _ = client.request(Request::GetState, Duration::from_millis(1));
@@ -696,7 +694,7 @@ fn a_program_that_vanishes_does_not_disturb_the_server() {
     eventually("its connection is gone", || {
         core.server().connections() == 0
     });
-    let (client, _p) = Client::connect(&name, 5 * SECOND, &me()).unwrap();
+    let (client, _p) = connect(&name, 5 * SECOND, &me()).unwrap();
     assert!(matches!(
         client.request(Request::GetState, 5 * SECOND).unwrap(),
         Reply::State(_)
@@ -954,7 +952,7 @@ fn open_and_close_bursts_do_not_stop_the_server() {
     threads.into_iter().for_each(|t| t.join().unwrap());
     drop(low);
     std::thread::sleep(Duration::from_millis(300));
-    let (client, _p) = Client::connect(&name, 3 * SECOND, &me()).expect("the server still serves");
+    let (client, _p) = connect(&name, 3 * SECOND, &me()).expect("the server still serves");
     assert_eq!(
         client.request(Request::Pause(true), 3 * SECOND).unwrap(),
         Reply::Done
@@ -971,7 +969,7 @@ fn a_low_integrity_program_cannot_hold_slots() {
     assert_eq!(core.server().connections(), 0);
     let mut clients = Vec::new();
     for _ in 0..MAX_CONNECTIONS {
-        clients.push(Client::connect(&name, 3 * SECOND, &me()).expect("a place is free"));
+        clients.push(connect(&name, 3 * SECOND, &me()).expect("a place is free"));
     }
 }
 
@@ -985,7 +983,7 @@ fn a_low_integrity_impostor_cannot_take_the_name_or_fool_the_client() {
     let e = Server::start(&name).err().expect("the name is taken");
     assert_eq!(e.kind(), io::ErrorKind::AddrInUse, "{e}");
     assert!(e.to_string().contains("pipe"), "{e}");
-    let e = Client::connect(&name, 2 * SECOND, &me())
+    let e = connect(&name, 2 * SECOND, &me())
         .err()
         .expect("the client refuses it");
     assert!(e.to_string().contains("integrity"), "{e}");
@@ -998,7 +996,7 @@ fn silent_clients_are_closed_after_three_seconds() {
     let started = Instant::now();
     let mut silent: Vec<Raw> = (0..6).map(|_| Raw::open(&name)).collect();
     // They do not keep a real client out.
-    let (client, _p) = Client::connect(&name, 3 * SECOND, &me()).unwrap();
+    let (client, _p) = connect(&name, 3 * SECOND, &me()).unwrap();
     assert_eq!(
         client.request(Request::Pause(true), 3 * SECOND).unwrap(),
         Reply::Done
@@ -1058,7 +1056,7 @@ fn a_server_of_another_version_is_reported_as_that() {
     let name = test_name();
     let line = b"{\"id\":1,\"type\":\"error\",\"data\":{\"code\":\"version\",\"message\":\"This program speaks version 7.\"}}\n";
     let thread = fake_server(&name, line);
-    let e = Client::connect(&name, 3 * SECOND, &me()).err().unwrap();
+    let e = connect(&name, 3 * SECOND, &me()).err().unwrap();
     assert!(e.to_string().contains("version"), "{e}");
     thread.join().unwrap();
 }
@@ -1069,7 +1067,7 @@ fn an_unreadable_reply_fails_the_request_at_once() {
     let line = b"{\"id\":1,\"type\":\"state\",\"data\":{\"nonsense\":1}}\n";
     let thread = fake_server(&name, line);
     let started = Instant::now();
-    let e = Client::connect(&name, 5 * SECOND, &me()).err().unwrap();
+    let e = connect(&name, 5 * SECOND, &me()).err().unwrap();
     assert!(
         started.elapsed() < 2 * SECOND,
         "waited {:?}: {e}",
@@ -1120,7 +1118,7 @@ fn a_huge_list_is_refused_before_it_is_built() {
 fn a_client_that_ignores_pushes_does_not_grow_without_limit() {
     let name = test_name();
     let core = Core::start(&name);
-    let (_client, pushes) = Client::connect(&name, 3 * SECOND, &me()).unwrap();
+    let (_client, pushes) = connect(&name, 3 * SECOND, &me()).unwrap();
     eventually("connected", || core.server().connections() == 1);
     for i in 0..300 {
         core.server().push(&Push::State(Box::new(state_with(0))));
@@ -1148,14 +1146,12 @@ fn a_server_that_is_not_the_core_program_is_refused() {
     let name = test_name();
     let _core = Core::start(&name);
     let other = std::path::Path::new(r"C:\Windows\System32\cmd.exe");
-    let e = Client::connect(&name, 2 * SECOND, other)
-        .err()
-        .expect("refused");
+    let e = connect(&name, 2 * SECOND, other).err().expect("refused");
     assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
     assert!(e.to_string().contains("core program"), "{e}");
     // The right file, written another way, is the same file.
     let shouting = me().to_string_lossy().to_uppercase();
-    assert!(Client::connect(&name, 2 * SECOND, std::path::Path::new(&shouting)).is_ok());
+    assert!(connect(&name, 2 * SECOND, std::path::Path::new(&shouting)).is_ok());
 }
 
 #[test]
@@ -1217,12 +1213,12 @@ fn only_connections_that_follow_the_state_count_as_windows() {
     let name = test_name();
     let core = Core::start(&name);
     // A second copy of the app connects only to ask for something.
-    let (asker, _a) = Client::connect(&name, 5 * SECOND, &me()).unwrap();
+    let (asker, _a) = connect(&name, 5 * SECOND, &me()).unwrap();
     eventually("connected", || core.server().connections() == 1);
     let _ = asker.request(Request::OpenWindow, 5 * SECOND);
     assert_eq!(core.server().windows(), 0);
     // A window asks for the state when it starts.
-    let (window, _w) = Client::connect(&name, 5 * SECOND, &me()).unwrap();
+    let (window, _w) = connect(&name, 5 * SECOND, &me()).unwrap();
     let _ = window.request(Request::GetState, 5 * SECOND);
     eventually("one window", || core.server().windows() == 1);
     drop(window);
