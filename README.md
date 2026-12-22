@@ -27,6 +27,9 @@ installer, from source.
   costs nothing once closed.
 - Comes with its own wallpaper of drifting hills: dawn when Windows is in light
   mode, dusk in dark mode.
+- Also comes with three scenes, drawn live instead of played from a file: floating
+  lanterns with a clock, a moonlit sea with a calendar, and a koi pond whose fish
+  come to the mouse. Each has its own options.
 - Can also change how the taskbar looks: clear, a solid colour or frosted, with
   a different look while a window is maximised or Start, search or Task View is
   open. The moving wallpaper and the taskbar look each have their own switch.
