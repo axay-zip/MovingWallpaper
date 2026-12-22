@@ -5,7 +5,12 @@
 pub mod heads;
 pub mod place;
 pub mod region;
+pub mod windows;
 
+#[cfg(target_os = "linux")]
+mod bus;
+#[cfg(target_os = "linux")]
+mod desktop;
 #[cfg(target_os = "linux")]
 mod frames;
 #[cfg(target_os = "linux")]
@@ -18,6 +23,8 @@ pub mod scene;
 pub mod video;
 #[cfg(target_os = "linux")]
 pub mod waker;
+#[cfg(target_os = "linux")]
+pub mod watcher;
 #[cfg(target_os = "linux")]
 pub mod wayland;
 

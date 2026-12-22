@@ -54,6 +54,7 @@ tempfile = "=3.27.0"
 gstreamer = "=0.25.4"
 gstreamer-app = "=0.25.2"
 gstreamer-video = "=0.25.4"
+dbus = "=0.9.12"
 glow = "=0.18.0"
 khronos-egl = { version = "=6.0.0", features = ["static", "no-pkg-config"] }
 pangocairo = "=0.22.9"

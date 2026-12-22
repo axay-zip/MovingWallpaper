@@ -10,14 +10,15 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use engine::pause::Area;
 use engine::{Display, Fit};
 use rustix::fs::{MemfdFlags, memfd_create};
 use wayland_client::backend::WaylandError;
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm,
-    wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_output, wl_pointer, wl_region, wl_registry, wl_seat,
+    wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::cursor_shape::v1::client::{
@@ -35,6 +36,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 use crate::gl::{Gl, Window};
 use crate::heads::{self, Head};
 use crate::place::place;
+use crate::windows::Space;
 
 /// Why the wallpaper cannot be shown.
 #[derive(Debug)]
@@ -67,6 +69,11 @@ impl std::error::Error for Problem {}
 fn lost(why: impl fmt::Display) -> Problem {
     Problem::Lost(why.to_string())
 }
+
+/// A desktop asks for the next picture right after it has shown one. When it
+/// has not for this long, nobody sees the wallpaper: the screen is locked or
+/// off, or on some desktops, windows cover it.
+const UNSEEN: Duration = Duration::from_secs(1);
 
 /// Whether the desktop may still be reading a buffer.
 type Busy = Arc<AtomicBool>;
@@ -135,6 +142,32 @@ struct Output {
     output: wl_output::WlOutput,
     place: Option<zxdg_output_v1::ZxdgOutputV1>,
     head: Head,
+    room: Option<Room>,
+}
+
+/// A surface that is never shown. The desktop tells it how much space the bars
+/// leave.
+struct Room {
+    surface: wl_surface::WlSurface,
+    layer: ZwlrLayerSurfaceV1,
+    size: Option<(i32, i32)>,
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        self.layer.destroy();
+        self.surface.destroy();
+    }
+}
+
+/// Whether the desktop still shows what it is given.
+#[derive(Default)]
+struct Sight {
+    /// For the black surface and the picture: asked, and no answer yet.
+    waits: [bool; 2],
+    /// Since when neither has been answered.
+    since: Option<Instant>,
+    last: Option<Instant>,
 }
 
 /// The wallpaper on one display: black, with the picture on top of it.
@@ -155,11 +188,30 @@ struct Panel {
     /// Shown instead when OpenGL draws here.
     window: Option<Window>,
     listens: bool,
+    sight: Sight,
     /// Where the picture is spread, from this display's own corner.
     span: Option<Area>,
 }
 
 impl Panel {
+    /// Asks to be told when the next picture is on the screen. Once a second is
+    /// enough, unless `now` asks for it.
+    fn ask_sight(&mut self, q: &QueueHandle<State>, number: u32, now: bool) {
+        let time = Instant::now();
+        let recent = |last: Instant| time.duration_since(last) < UNSEEN;
+        if self.sight.last.is_some_and(recent) && !now {
+            return;
+        }
+        self.sight.last = Some(time);
+        for (i, surface) in [&self.base, &self.picture].into_iter().enumerate() {
+            if !self.sight.waits[i] {
+                surface.frame(q, (number, i));
+                self.sight.waits[i] = true;
+            }
+        }
+        self.sight.since.get_or_insert(time);
+    }
+
     /// Shows the whole panel again, after a new size or picture.
     fn lay_out(&self, black: &Buffer) {
         let Some(size) = self.size else { return };
@@ -326,7 +378,8 @@ impl Wayland {
 
     /// Handles what the desktop has sent, without waiting, and sends what is
     /// due. To be the last call before waiting for [`Wayland::fd`]: drawing a
-    /// scene can take in messages that are handled only here. True when the displays have changed.
+    /// scene can take in messages that are handled only here. True when the
+    /// displays have changed.
     pub fn read(&mut self) -> Result<bool, Problem> {
         self.queue.dispatch_pending(&mut self.state).map_err(lost)?;
         if let Some(guard) = self.connection.prepare_read() {
@@ -404,6 +457,7 @@ impl Wayland {
             return Ok(false);
         };
         let panel = self.state.panels.get_mut(&number).expect("just made");
+        panel.ask_sight(&self.queue.handle(), number, false);
         // Goes at the end, when the new picture is up.
         let old = panel.window.take();
         panel.moved = false;
@@ -478,6 +532,8 @@ impl Wayland {
             panel.port.set_source(-1.0, -1.0, -1.0, -1.0);
             panel.port.set_destination(-1, -1);
         }
+        // Goes with the picture that is drawn next.
+        panel.ask_sight(&self.queue.handle(), number, false);
         Ok(panel.window.as_ref())
     }
 
@@ -533,6 +589,85 @@ impl Wayland {
         self.flush()
     }
 
+    /// Frees the picture and leaves black, for when nobody can see it. Unlike
+    /// after [`Wayland::hide`], [`Wayland::unseen`] still says when that ends.
+    pub fn rest(&mut self, display: &str) -> Result<(), Problem> {
+        let number = self.state.number(display);
+        if let Some(number) = number
+            && let Some(panel) = self.state.panels.get_mut(&number)
+            && let Some(black) = &self.state.black
+        {
+            panel.window = None;
+            panel.moved = false;
+            panel.shown = None;
+            panel.ask_sight(&self.queue.handle(), number, true);
+            panel.lay_out(black);
+        }
+        self.flush()
+    }
+
+    fn areas(&self) -> impl Iterator<Item = (u32, &Output, Area)> {
+        self.state.outputs.iter().map(|(number, o)| {
+            let ((left, top), (width, height)) = (o.head.position, o.head.size);
+            let area = Area {
+                left,
+                top,
+                right: left + width,
+                bottom: top + height,
+            };
+            (*number, o, area)
+        })
+    }
+
+    /// The areas of the displays on which nobody sees the wallpaper now, as
+    /// far as the desktop tells. Only known while something is played there.
+    pub fn unseen(&self) -> Vec<Area> {
+        let unseen = |number: &u32| {
+            let panel = self.state.panels.get(number);
+            let since = panel.and_then(|p| p.sight.since);
+            since.is_some_and(|t| t.elapsed() >= UNSEEN)
+        };
+        let areas = self.areas().filter(|(number, ..)| unseen(number));
+        areas.map(|(.., area)| area).collect()
+    }
+
+    /// How long until [`Wayland::unseen`] may change without a message.
+    pub fn unseen_wait(&self) -> Option<Duration> {
+        let since = self.state.panels.values().filter_map(|p| p.sight.since);
+        since
+            .filter_map(|t| UNSEEN.checked_sub(t.elapsed()))
+            .filter(|left| !left.is_zero())
+            .min()
+    }
+
+    /// For each display, how much space its bars leave, once that is known.
+    pub fn rooms(&mut self) -> Result<Vec<Space>, Problem> {
+        let handle = self.queue.handle();
+        let s = &mut self.state;
+        let (Some(compositor), Some(layers)) = (&s.compositor, &s.layers) else {
+            return Ok(Vec::new());
+        };
+        for (number, o) in s.outputs.iter_mut().filter(|(_, o)| o.room.is_none()) {
+            let surface = compositor.create_surface(&handle, ());
+            let name = "moving-wallpaper-room".into();
+            let (output, kind) = (Some(&o.output), Layer::Bottom);
+            let layer = layers.get_layer_surface(&surface, output, kind, name, &handle, *number);
+            layer.set_anchor(Anchor::all());
+            surface.commit();
+            o.room = Some(Room {
+                surface,
+                layer,
+                size: None,
+            });
+        }
+        self.flush()?;
+        let known = |o: &Output| o.room.as_ref().and_then(|r| r.size);
+        let rooms = self
+            .areas()
+            .filter_map(|(_, o, area)| Some((area, known(o)?)));
+        Ok(rooms.collect())
+    }
+
     fn panel(&self, number: u32) -> Panel {
         const CHECKED: &str = "checked when connecting";
         let handle = self.queue.handle();
@@ -575,6 +710,7 @@ impl Wayland {
             moved: false,
             window: None,
             listens: false,
+            sight: Sight::default(),
             shown: None,
             span: None,
         }
@@ -631,6 +767,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                             place: places.map(|p| manager_place(p, &output, q, name)),
                             output,
                             head: Head::default(),
+                            room: None,
                         },
                     );
                 }
@@ -638,7 +775,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
             },
             wl_registry::Event::GlobalRemove { name } => {
                 s.panels.remove(&name);
-                if let Some(gone) = s.outputs.remove(&name) {
+                if let Some(mut gone) = s.outputs.remove(&name) {
+                    gone.room = None;
                     if let Some(place) = gone.place {
                         place.destroy();
                     }
@@ -812,12 +950,28 @@ impl Dispatch<wl_buffer::WlBuffer, Busy> for State {
 impl Dispatch<ZwlrLayerSurfaceV1, u32> for State {
     fn event(
         s: &mut Self,
-        _: &ZwlrLayerSurfaceV1,
+        layer: &ZwlrLayerSurfaceV1,
         event: zwlr_layer_surface_v1::Event,
         number: &u32,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        let output = s.outputs.get_mut(number);
+        if let Some(room) = output.and_then(|o| o.room.as_mut())
+            && room.layer == *layer
+        {
+            // Stays when closed: another would be closed as well.
+            if let zwlr_layer_surface_v1::Event::Configure {
+                serial,
+                width,
+                height,
+            } = event
+            {
+                layer.ack_configure(serial);
+                room.size = Some((width as i32, height as i32));
+            }
+            return;
+        }
         match event {
             zwlr_layer_surface_v1::Event::Configure {
                 serial,
@@ -834,6 +988,24 @@ impl Dispatch<ZwlrLayerSurfaceV1, u32> for State {
                 s.panels.remove(number);
             }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, (u32, usize)> for State {
+    fn event(
+        s: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        (number, which): &(u32, usize),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event
+            && let Some(panel) = s.panels.get_mut(number)
+        {
+            panel.sight.waits[*which] = false;
+            panel.sight.since = None;
         }
     }
 }
